@@ -20,6 +20,7 @@
    14. Sidebar-Schalter
    15. Klappbereiche (TitledPane)
    16. Brennstellen-Aufteilung
+   17. Bezugsschiffe
    ============================================================ */
 
 
@@ -1026,3 +1027,22 @@
 .split-bar-segment.indoor  { -fx-background-color: -c-primary; -fx-background-radius: 5 0 0 5; }
 .split-bar-segment.outdoor { -fx-background-color: #8fb7df; }
 .split-bar-segment.switch  { -fx-background-color: #a9b6c4; -fx-background-radius: 0 5 5 0; }
+
+/* 17. Bezugsschiffe */
+.bezugsschiffe-toggle {
+    -fx-background-color: transparent;
+    -fx-text-fill: -c-primary;
+    -fx-font-size: 11px;
+    -fx-padding: 2 0;
+    -fx-cursor: hand;
+}
+.bezugsschiffe-toggle:hover { -fx-underline: true; }
+.bezugsschiffe-inhalt { -fx-padding: 4 0 8 0; }
+.bezugsschiffe-table { -fx-font-size: 11px; }
+.bezugsschiffe-auffaellig { -fx-text-fill: -c-danger; -fx-font-weight: bold; }
+
+.bezugsschiffe-chart { -fx-font-size: 10px; }
+.bezugsschiffe-chart .chart-plot-background { -fx-background-color: white; }
+.bezugsschiffe-punkt   { -fx-background-color: -c-primary, white; -fx-background-radius: 4px; -fx-padding: 4px; }
+.bezugsschiffe-punkt-rot { -fx-background-color: -c-danger, white; -fx-background-radius: 4px; -fx-padding: 4px; }
+.bezugsschiffe-formel { -fx-stroke: #888888; -fx-stroke-width: 2px; -fx-stroke-dash-array: 6 4; }

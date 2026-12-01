@@ -40,6 +40,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.DoubleUnaryOperator;
 import java.util.function.Function;
 
 /**
@@ -50,15 +51,19 @@ import java.util.function.Function;
  * Gewicht = (1 / Fehler²) / Summe aller (1 / Fehler²).
  *
  * Es wird ZWEIMAL gerechnet:
- *   Angebot (Soll) aus cable_offer_km
- *   Real    (Ist)  aus cable_actual_km
+ * Angebot (Soll) aus cable_offer_km
+ * Real (Ist) aus cable_actual_km
  *
  * ZEITLICHE HOCHRECHNUNG:
  * Die Kabellängen alter Projekte werden vor der Regression auf das
  * aktuelle Jahr hochgerechnet:
- *   Faktor = (1 + Steigerung pro 10 Jahre) ^ ((aktuelles Jahr − Bezugsjahr) / 10)
+ * Faktor = (1 + Steigerung pro 10 Jahre) ^ ((aktuelles Jahr − Bezugsjahr) / 10)
  * Bezugsjahr: Baubeginn, sonst Bauende Ist, sonst Bauende Soll.
  * Projekte ohne Jahr werden markiert und wahlweise ausgeschlossen.
+ *
+ * BEZUGSSCHIFFE:
+ * Unter jedem Gewichtungsbalken lassen sich Diagramm + Liste der
+ * Schiffe aufklappen, die in diese Einzelschätzung eingehen.
  */
 public class KabelSchaetzungCard extends VBox {
 
@@ -71,6 +76,10 @@ public class KabelSchaetzungCard extends VBox {
 
     private record Bezug(String name, String einheit, String schluessel,
                          boolean standard, String warnung) {
+
+        String titel() {
+            return name + " (" + einheit + ")";
+        }
     }
 
     private static final List<Bezug> BEZUEGE = List.of(
@@ -98,7 +107,9 @@ public class KabelSchaetzungCard extends VBox {
         }
     }
 
-    private record Gewicht(String bezug, int n, double anteil, double einzel) {
+    /** NEU: Bezug + Methode, damit die Bezugsschiffe gezeigt werden können. */
+    private record Gewicht(Bezug bezug, int n, double anteil, double einzel,
+                           RegressionRechenweg.Methode methode) {
     }
 
     private record Ergebnis(Double wert, double min, double max,
@@ -130,6 +141,8 @@ public class KabelSchaetzungCard extends VBox {
     private final Map<Ziel, ErgebnisKachel> kacheln = new LinkedHashMap<>();
     private final Map<Ziel, VBox> gewichtBoxen = new LinkedHashMap<>();
     private final Map<String, Double> letzteGewichte = new HashMap<>();
+    /** NEU: eine Liste je Ziel + Bezug, bleibt erhalten (Aufklapp-Zustand). */
+    private final Map<String, BezugsschiffeListe> bezugsschiffe = new HashMap<>();
 
     private final Label faktorWert = new Label("-");
     private final Label faktorText = new Label();
@@ -163,13 +176,13 @@ public class KabelSchaetzungCard extends VBox {
 
         int zeile = 1;
         for (Bezug b : BEZUEGE) {
-            CheckBox box = new CheckBox(b.name() + " (" + b.einheit() + ")");
+            CheckBox box = new CheckBox(b.titel());
             box.setSelected(b.standard());
             box.setWrapText(true);
             box.setOnAction(e -> neuRechnen());
             if (b.warnung() != null) {
                 Tooltip.install(box, new Tooltip(b.warnung()));
-                box.setText(box.getText() + "  ⚠");
+                box.setText(box.getText() + " ⚠");
             }
 
             TextField feld = new TextField();
@@ -249,7 +262,10 @@ public class KabelSchaetzungCard extends VBox {
             VBox box = new VBox(10);
             box.setMinWidth(0);
             gewichtBoxen.put(z, box);
-            gewichtRaster.add(new VBox(8, t, box), spalte++, 0);
+            VBox spalteBox = new VBox(8, t, box);
+            spalteBox.setMinWidth(0);
+            GridPane.setValignment(spalteBox, javafx.geometry.VPos.TOP);
+            gewichtRaster.add(spalteBox, spalte++, 0);
         }
 
         VBox ergebnisKarte = karte("Schätzung Kabellänge",
@@ -445,8 +461,7 @@ public class KabelSchaetzungCard extends VBox {
             min = Math.min(min, s);
             max = Math.max(max, s);
             minN = Math.min(minN, anzahl.get(b));
-            gewichte.add(new Gewicht(b.name() + " (" + b.einheit() + ")",
-                    anzahl.get(b), anteil, s));
+            gewichte.add(new Gewicht(b, anzahl.get(b), anteil, s, methoden.get(b)));
         }
 
         gewichte.sort((a, b) -> Double.compare(b.anteil(), a.anteil()));
@@ -485,6 +500,43 @@ public class KabelSchaetzungCard extends VBox {
     }
 
     // ============================================================
+    // Bezugsschiffe (NEU)
+    // ============================================================
+
+    /** Gleiche Schiffe wie in rechne(): Bezugswert und Kabellänge > 0. */
+    private List<BezugsschiffeListe.Zeile> bezugsschiffZeilen(
+            Ziel ziel, Bezug b, DoubleUnaryOperator formel) {
+        List<BezugsschiffeListe.Zeile> zeilen = new ArrayList<>();
+        for (KabelProjekt p : projekte) {
+            Double x = p.wert(b.schluessel());
+            Double roh = p.wert(ziel.schluessel);
+            if (!positiv(x) || !positiv(roh)) {
+                continue;
+            }
+            Integer jahr = p.hatJahr() ? Integer.valueOf(p.bezugsjahr()) : null;
+            double f = formel.applyAsDouble(x);
+            zeilen.add(new BezugsschiffeListe.Zeile(
+                    p.schiff(), x, roh, jahr, zeitFaktor(p),
+                    Double.isFinite(f) ? f : null));
+        }
+        return zeilen;
+    }
+
+    private BezugsschiffeListe bezugsschiffListe(Ziel ziel, Gewicht g) {
+        BezugsschiffeListe liste = bezugsschiffe.computeIfAbsent(
+                ziel.name() + "|" + g.bezug().schluessel(), k -> new BezugsschiffeListe());
+
+        RegressionRechenweg.Methode m = g.methode();
+        DoubleUnaryOperator formel = x -> {
+            Double v = m.prognose(x);
+            return v == null ? Double.NaN : v;
+        };
+
+        liste.setDaten(bezugsschiffZeilen(ziel, g.bezug(), formel), g.bezug().titel(), formel);
+        return liste;
+    }
+
+    // ============================================================
     // Anzeige
     // ============================================================
 
@@ -498,7 +550,7 @@ public class KabelSchaetzungCard extends VBox {
         }
 
         for (Gewicht g : e.gewichte()) {
-            Label name = feldLabel(g.bezug());
+            Label name = feldLabel(g.bezug().titel());
             name.setMinWidth(0);
             Label wert = feldLabel(PROZENT.format(g.anteil() * 100) + " %");
             wert.setMinWidth(Region.USE_PREF_SIZE);
@@ -507,7 +559,7 @@ public class KabelSchaetzungCard extends VBox {
             HBox kopf = new HBox(8, name, abstand, wert);
             kopf.setAlignment(Pos.CENTER_LEFT);
 
-            String schluessel = ziel.name() + "|" + g.bezug();
+            String schluessel = ziel.name() + "|" + g.bezug().titel();
             double vorher = letzteGewichte.getOrDefault(schluessel, 0.0);
             letzteGewichte.put(schluessel, g.anteil());
 
@@ -522,7 +574,9 @@ public class KabelSchaetzungCard extends VBox {
             Label info = beschreibung("Einzelschätzung " + ZAHL.format(g.einzel())
                     + " km · " + g.n() + " Schiffe");
 
-            box.getChildren().add(new VBox(4, kopf, balken, info));
+            VBox eintrag = new VBox(4, kopf, balken, info, bezugsschiffListe(ziel, g));
+            eintrag.setMinWidth(0);
+            box.getChildren().add(eintrag);
         }
     }
 

@@ -13,7 +13,7 @@ public class ImportRunner {
         Database.createTables();
         Database.insertMasterData();
         ExcelImporter.importSheet(
-                "C:\\Users\\eda.guenes\\OneDrive - VINCI Energies\\Datenbank 2025-09-25 - Kopie.xlsx",
+                "C:\\Users\\tom.kleinikauf\\OneDrive - VINCI Energies\\Desktop\\Datenbank 2025-09-25 - Kopie.xlsx",
                 "Forschung & Spezial"
         );
     }

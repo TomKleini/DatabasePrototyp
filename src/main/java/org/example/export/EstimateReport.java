@@ -1,41 +1,33 @@
 package org.example.export;
-
 import org.example.calculation.LightingSplitCalculator;
 import org.example.calculation.LightingSplitCalculator.Result;
-
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
-
 /**
  * Baut aus dem aktuellen Stand der Brennstellen-Schätzung den Inhalt der
  * Excel-Datei auf. Kennt weder JavaFX noch Apache POI, ist also einzeln
  * testbar. Die Datei selbst schreibt EstimateExcelWriter.
  *
  * Blätter:
- *   Zusammenfassung    Eingaben, geschätzte Brennstellen, Aufteilung (historische Anteile)
+ *   Zusammenfassung    Ersteller, Schiff, Eingaben, geschätzte Brennstellen, Aufteilung
  *   Berechnung         Formeln, Fehler, Gewichte, Prüfung, Rechenweg der Aufteilung
  *   Ähnliche Schiffe   die ähnlichsten Referenzschiffe zu den eingegebenen Werten
  *   Referenzprojekte   alle Schiffe der aktuellen Filter und wofür sie gezählt wurden
  */
 public final class EstimateReport {
-
     private static final int MIN_RELIABLE_PROJECTS = 6;
     private static final int SUMMARY_COLUMNS = 4;
-
     private static final DateTimeFormatter DATE_TIME =
             DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm");
     private static final DateTimeFormatter FILE_STAMP =
             DateTimeFormatter.ofPattern("yyyy-MM-dd_HHmm");
-
     private EstimateReport() {
     }
-
     // ------------------------------------------------------------------
     // Eingabe
     // ------------------------------------------------------------------
-
     /** Eine Bezugsgröße (Volumen, Fläche, Länge, Kabel ...). */
     public record Size(
             String name,
@@ -44,7 +36,6 @@ public final class EstimateReport {
             Double value
     ) {
     }
-
     /** Eine Zeile der Methodentabelle; sum = Zeile "Kombiniert". */
     public record Method(
             String size,
@@ -61,7 +52,6 @@ public final class EstimateReport {
             boolean sum
     ) {
     }
-
     /**
      * Ein ähnliches Schiff, wie in der Tabelle "Ähnlichste Schiffe".
      * values und deviations haben dieselbe Reihenfolge wie
@@ -79,16 +69,15 @@ public final class EstimateReport {
             Double extrapolated
     ) {
     }
-
     /**
      * Ein Referenzprojekt der aktuellen Filter.
      *
      * @param sizeValues     Werte in der Reihenfolge von Input.sizes(), null = unbekannt
      * @param lightingPoints Brennstellen nach der gewählten Basis, null = keine
      * @param source         "Ist" oder "Soll" dazu, leer ohne Brennstellen
-     * @param indoor         Innenbeleuchtung (Soll), null = unbekannt
-     * @param outdoor        Außenbeleuchtung (Soll), null = unbekannt
-     * @param switchSocket   Schalter/Steckdosen (Soll), null = unbekannt
+     * @param indoor         Innenbeleuchtung (Ist), null = unbekannt
+     * @param outdoor        Außenbeleuchtung (Ist), null = unbekannt
+     * @param switchSocket   Schalter/Steckdosen (Ist), null = unbekannt
      */
     public record Project(
             String ship,
@@ -100,13 +89,14 @@ public final class EstimateReport {
             Double switchSocket
     ) {
     }
-
     /**
+     * @param creator         Ersteller der Schätzung (Pflichtfeld)
+     * @param newShipName     Name des neuen Schiffs / Projekts (Pflichtfeld)
      * @param category        null = alle Kategorien
      * @param shipType        null = alle Schiffstypen
      * @param total           geschätzte Brennstellen gesamt
      * @param validation      Text der Prüfung (kann mehrzeilig sein)
-     * @param split           Aufteilung nach historischen Anteilen, null = nicht berechenbar
+     * @param split           Aufteilung nach historischen Ist-Anteilen, null = nicht berechenbar
      * @param splitShips      Namen der Schiffe, aus denen die Anteile stammen
      * @param similarSizes    Spaltennamen der verglichenen Bezugsgrößen, z. B. "Volumen (GT)"
      * @param similar         die angezeigten ähnlichsten Schiffe
@@ -115,6 +105,8 @@ public final class EstimateReport {
      */
     public record Input(
             LocalDateTime created,
+            String creator,
+            String newShipName,
             String category,
             String shipType,
             boolean onlyRelevant,
@@ -132,32 +124,26 @@ public final class EstimateReport {
             List<Project> projects
     ) {
     }
-
     // ------------------------------------------------------------------
     // Ausgabe (Tabellenmodell)
     // ------------------------------------------------------------------
-
     public enum Style {
         TITLE, HEADING, HEADER, LABEL, TEXT, NOTE,
         NUMBER, INTEGER, DECIMAL1, PERCENT,
         TOTAL_TEXT, TOTAL_INTEGER, TOTAL_PERCENT
     }
-
     /** value: String, Number oder null (leere Zelle); span = verbundene Spalten. */
     public record Cell(Object value, Style style, int span) {
         static Cell of(Object value, Style style) {
             return new Cell(value, style, 1);
         }
-
         static Cell spanning(Object value, Style style, int span) {
             return new Cell(value, style, span);
         }
     }
-
     /** height 0 = automatische Höhe. */
     public record Row(List<Cell> cells, float height) {
     }
-
     /**
      * @param widths     Spaltenbreiten in Zeichen
      * @param freezeRows Zeilen oben, die beim Scrollen stehen bleiben
@@ -171,28 +157,35 @@ public final class EstimateReport {
             int filterRow
     ) {
     }
-
+    /** Dateiname ohne Schiffsname (wie bisher). */
     public static String defaultFileName(LocalDateTime time) {
         return "Brennstellen-Schaetzung_" + FILE_STAMP.format(time) + ".xlsx";
     }
-
+    /** Dateiname mit Schiffsname; unzulässige Zeichen werden ersetzt. */
+    public static String defaultFileName(String shipName, LocalDateTime time) {
+        if (shipName == null || shipName.isBlank()) {
+            return defaultFileName(time);
+        }
+        String safe = shipName.trim().replaceAll("[\\\\/:*?\"<>|]", "_").replaceAll("\\s+", "_");
+        return "Brennstellen-Schaetzung_" + safe + "_" + FILE_STAMP.format(time) + ".xlsx";
+    }
     public static List<Sheet> build(Input in) {
         return List.of(summary(in), calculation(in), similar(in), projects(in));
     }
-
     // ------------------------------------------------------------------
     // Blatt 1: Zusammenfassung
     // ------------------------------------------------------------------
-
     private static Sheet summary(Input in) {
         List<Integer> widths = List.of(40, 26, 16, 26);
         Rows rows = new Rows(widths);
-
         rows.add(Cell.spanning("Brennstellen-Schätzung", Style.TITLE, SUMMARY_COLUMNS));
+        rows.add(Cell.of("Schiff / Projekt", Style.LABEL),
+                Cell.spanning(in.newShipName(), Style.TEXT, SUMMARY_COLUMNS - 1));
+        rows.add(Cell.of("Erstellt von", Style.LABEL),
+                Cell.spanning(in.creator(), Style.TEXT, SUMMARY_COLUMNS - 1));
         rows.add(Cell.of("Erstellt am", Style.LABEL),
                 Cell.of(DATE_TIME.format(in.created()), Style.TEXT));
         rows.blank();
-
         rows.add(Cell.spanning("Eingaben", Style.HEADING, SUMMARY_COLUMNS));
         rows.add(header("Bezugsgröße", "Einheit", "Verwendet", "Wert neues Schiff"));
         for (Size size : in.sizes()) {
@@ -213,14 +206,12 @@ public final class EstimateReport {
         rows.add(Cell.of("Referenzprojekte (Anzahl)", Style.LABEL),
                 Cell.of(in.projects().size(), Style.INTEGER));
         rows.blank();
-
         rows.add(Cell.spanning("Ergebnis", Style.HEADING, SUMMARY_COLUMNS));
         rows.add(Cell.of("Geschätzte Brennstellen gesamt", Style.LABEL),
                 Cell.of(in.total() == null ? null : (Object) Math.round(in.total()),
                         Style.TOTAL_INTEGER));
         rows.note(in.totalNote(), SUMMARY_COLUMNS);
         rows.blank();
-
         rows.add(Cell.spanning("Aufteilung der Brennstellen (vorläufig)",
                 Style.HEADING, SUMMARY_COLUMNS));
         Result split = in.split();
@@ -241,16 +232,15 @@ public final class EstimateReport {
                                 : (Object) (split.indoor() + split.outdoor() + split.switchSocket()),
                         Style.TOTAL_INTEGER),
                 Cell.of(split == null ? null : (Object) 1.0, Style.TOTAL_PERCENT));
-
         if (split == null) {
             rows.note("Aufteilung nicht berechenbar. Kein Referenzprojekt hat die "
-                    + "vollständige Aufteilung (Innen, Außen, Schalter/Steckdosen) "
+                    + "vollständige Ist-Aufteilung (Innen, Außen, Schalter/Steckdosen) "
                     + "für diese Filter.", SUMMARY_COLUMNS);
         } else {
             rows.note("Methode: " + LightingSplitCalculator.METHOD_NAME + ". Basis: "
                     + split.projectCount()
                     + (split.projectCount() == 1 ? " Projekt" : " Projekte")
-                    + " mit vollständiger Aufteilung (Soll-Werte)"
+                    + " mit vollständiger Aufteilung (Ist-Werte)"
                     + shipList(in.splitShips()) + ".", SUMMARY_COLUMNS);
             if (split.projectCount() < MIN_RELIABLE_PROJECTS) {
                 rows.note("Achtung: Weniger als " + MIN_RELIABLE_PROJECTS
@@ -261,29 +251,23 @@ public final class EstimateReport {
         rows.note("Rechenweg: siehe Blatt \"Berechnung\". Die ähnlichsten Schiffe: "
                 + "siehe Blatt \"Ähnliche Schiffe\". Alle verwendeten Schiffe: "
                 + "siehe Blatt \"Referenzprojekte\".", SUMMARY_COLUMNS);
-
         return new Sheet("Zusammenfassung", widths, rows.list(), 0, -1);
     }
-
     private static String shipList(List<String> ships) {
         if (ships == null || ships.isEmpty()) {
             return "";
         }
         return ": " + String.join(", ", ships);
     }
-
     // ------------------------------------------------------------------
     // Blatt 2: Berechnung
     // ------------------------------------------------------------------
-
     private static Sheet calculation(Input in) {
         List<Integer> widths = List.of(26, 7, 28, 36, 11, 11, 11, 13, 16, 11, 13);
         int columns = widths.size();
         Rows rows = new Rows(widths);
-
         rows.add(Cell.spanning("Berechnung", Style.TITLE, columns));
         rows.blank();
-
         rows.add(Cell.spanning("Gesamtschätzung der Brennstellen je Bezugsgröße",
                 Style.HEADING, columns));
         rows.note("Für jede Bezugsgröße wird die Methode mit dem kleinsten Prognosefehler "
@@ -321,7 +305,6 @@ public final class EstimateReport {
             }
         }
         rows.blank();
-
         rows.add(Cell.spanning("Prüfung der kombinierten Schätzung", Style.HEADING, columns));
         if (in.validation() == null || in.validation().isBlank()) {
             rows.note("Keine Prüfung verfügbar.", columns);
@@ -333,24 +316,20 @@ public final class EstimateReport {
             }
         }
         rows.blank();
-
         rows.add(Cell.spanning("Rechenweg der Aufteilung", Style.HEADING, columns));
         rows.note("Anteil Innen = Summe Innenbeleuchtung / Summe aller drei Bereiche, "
                 + "ebenso für Außen und Schalter/Steckdosen. Die Summen laufen über alle "
-                + "Referenzschiffe mit vollständiger Aufteilung (Soll-Werte). Große Schiffe "
+                + "Referenzschiffe mit vollständiger Aufteilung (Ist-Werte). Große Schiffe "
                 + "zählen dadurch stärker. Die geschätzten Brennstellen werden mit diesen "
                 + "Anteilen aufgeteilt, ein Rundungsrest geht an Schalter/Steckdosen, "
                 + "damit die Summe genau der Schätzung entspricht.", columns);
         rows.note("Hinweis: Die Aufteilung ist vorläufig. Die Datenlage ist dünn, "
                 + "vor allem für Außenbeleuchtung und Schalter/Steckdosen.", columns);
-
         return new Sheet("Berechnung", widths, rows.list(), 0, -1);
     }
-
     // ------------------------------------------------------------------
     // Blatt 3: Ähnliche Schiffe
     // ------------------------------------------------------------------
-
     private static Sheet similar(Input in) {
         List<Integer> widths = new ArrayList<>();
         widths.add(7);                              // Rang
@@ -365,13 +344,11 @@ public final class EstimateReport {
         widths.add(9);                              // Quelle
         widths.add(15);                             // Hochgerechnet
         int columns = widths.size();
-
         Rows rows = new Rows(widths);
         rows.add(Cell.spanning("Ähnlichste Schiffe zu den eingegebenen Werten",
                 Style.TITLE, columns));
         rows.note(in.similarNote(), columns);
         rows.blank();
-
         List<String> head = new ArrayList<>();
         head.add("Rang");
         head.add("Schiff");
@@ -385,7 +362,6 @@ public final class EstimateReport {
         head.add("Quelle");
         head.add("Hochgerechnet");
         rows.add(header(head.toArray(new String[0])));
-
         if (in.similar().isEmpty()) {
             rows.note("Keine ähnlichen Schiffe: Es ist keine Bezugsgröße angehakt und "
                     + "eingegeben, oder kein Referenzschiff hat dafür Werte.", columns);
@@ -406,21 +382,16 @@ public final class EstimateReport {
             cells.add(Cell.of(s.extrapolated(), Style.INTEGER));
             rows.add(cells);
         }
-
         return new Sheet("Ähnliche Schiffe", widths, rows.list(), 0, -1);
     }
-
     private static Double at(List<Double> list, int index) {
         return list != null && index < list.size() ? list.get(index) : null;
     }
-
     // ------------------------------------------------------------------
     // Blatt 4: Referenzprojekte
     // ------------------------------------------------------------------
-
     private static Sheet projects(Input in) {
         int sizeCount = in.sizes().size();
-
         List<Integer> widths = new ArrayList<>();
         widths.add(32);                             // Schiff
         for (int i = 0; i < sizeCount; i++) {
@@ -433,7 +404,6 @@ public final class EstimateReport {
         widths.add(16);                             // Schalter/Steckdosen
         widths.add(34);                             // In Gesamtschätzung
         int columns = widths.size();
-
         Rows rows = new Rows(widths);
         rows.add(Cell.spanning("Referenzprojekte (" + in.projects().size() + ")",
                 Style.TITLE, columns));
@@ -441,10 +411,9 @@ public final class EstimateReport {
                         + "angehakten Bezugsgrößen, für die das Schiff in die Formel eingeflossen "
                         + "ist (Brennstellen und Wert der Bezugsgröße vorhanden). Brennstellen "
                         + "stehen nach der gewählten Basis (Quelle Ist oder Soll). Innen, Außen "
-                        + "und Schalter/Steckdosen sind Soll-Werte, die Aufteilung der "
+                        + "und Schalter/Steckdosen sind Ist-Werte, die Aufteilung der "
                         + "Brennstellen nutzt nur Schiffe, bei denen alle drei vorhanden sind.",
                 columns);
-
         List<String> head = new ArrayList<>();
         head.add("Schiff");
         for (Size size : in.sizes()) {
@@ -452,13 +421,12 @@ public final class EstimateReport {
         }
         head.add("Brennstellen");
         head.add("Quelle");
-        head.add("Innen");
-        head.add("Außen");
-        head.add("Schalter/ Steckdosen");
+        head.add("Innen Ist");
+        head.add("Außen Ist");
+        head.add("Schalter/ Steckdosen Ist");
         head.add("In Gesamtschätzung");
         int headerRow = rows.list().size();
         rows.add(header(head.toArray(new String[0])));
-
         for (Project p : in.projects()) {
             List<Cell> cells = new ArrayList<>();
             cells.add(Cell.of(p.ship(), Style.TEXT));
@@ -476,10 +444,8 @@ public final class EstimateReport {
         if (in.projects().isEmpty()) {
             rows.note("Keine Referenzprojekte für diese Filter.", columns);
         }
-
         return new Sheet("Referenzprojekte", widths, rows.list(), headerRow + 1, headerRow);
     }
-
     private static String usedForTotal(Input in, Project p) {
         if (p.lightingPoints() == null) {
             return "Nein (keine Brennstellen)";
@@ -494,11 +460,9 @@ public final class EstimateReport {
         }
         return names.isEmpty() ? "Nein" : String.join(", ", names);
     }
-
     // ------------------------------------------------------------------
     // Hilfen
     // ------------------------------------------------------------------
-
     private static List<Cell> header(String... titles) {
         List<Cell> cells = new ArrayList<>();
         for (String title : titles) {
@@ -506,33 +470,25 @@ public final class EstimateReport {
         }
         return cells;
     }
-
     /** Sammelt Zeilen und schätzt die Höhe von Textzeilen über mehrere Spalten. */
     private static final class Rows {
-
         private final List<Integer> widths;
         private final List<Row> rows = new ArrayList<>();
-
         Rows(List<Integer> widths) {
             this.widths = widths;
         }
-
         List<Row> list() {
             return rows;
         }
-
         void add(List<Cell> cells) {
             rows.add(new Row(cells, 0));
         }
-
         void add(Cell... cells) {
             rows.add(new Row(List.of(cells), 0));
         }
-
         void blank() {
             rows.add(new Row(List.of(), 0));
         }
-
         /** Textzeile mit Umbruch über span Spalten; Höhe nach Textlänge. */
         void note(String text, int span) {
             if (text == null || text.isBlank()) {

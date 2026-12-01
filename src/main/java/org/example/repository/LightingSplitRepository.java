@@ -11,8 +11,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Lädt die historische Aufteilung der Brennstellen (Soll-Werte):
+ * Lädt die historische Aufteilung der Brennstellen:
  * LIGHTING_INDOOR, LIGHTING_OUTDOOR, LIGHTING_SWITCH_SOCKET.
+ * Wahlweise Soll-Werte (target_value) oder Ist-Werte (actual_value).
  * Es zählen nur Projekte, die ALLE DREI Werte haben.
  */
 public class LightingSplitRepository {
@@ -28,24 +29,38 @@ public class LightingSplitRepository {
         }
     }
 
-    /**
-     * @param categoryName  null = alle Kategorien
-     * @param shipTypeName  null = alle Schiffstypen
-     * @param onlyRelevant  true = nur auswertungsrelevante Projekte
-     */
+    /** Soll-Aufteilung (wie bisher, z. B. für den Excel-Export). */
     public List<Reference> findReferences(
             String categoryName,
             String shipTypeName,
             boolean onlyRelevant
     ) {
+        return findReferences(categoryName, shipTypeName, onlyRelevant, false);
+    }
+
+    /**
+     * @param categoryName  null = alle Kategorien
+     * @param shipTypeName  null = alle Schiffstypen
+     * @param onlyRelevant  true = nur auswertungsrelevante Projekte
+     * @param actual        true = Ist-Werte, false = Soll-Werte
+     */
+    public List<Reference> findReferences(
+            String categoryName,
+            String shipTypeName,
+            boolean onlyRelevant,
+            boolean actual
+    ) {
+        // Spaltenname kommt nur aus dieser festen Auswahl, keine Benutzereingabe
+        String column = actual ? "actual_value" : "target_value";
+
         String sql = """
                 SELECT p.ship_name,
                        MAX(CASE WHEN mt.code = 'LIGHTING_INDOOR'
-                                THEN pm.target_value END) AS indoor,
+                                THEN pm.%1$s END) AS indoor,
                        MAX(CASE WHEN mt.code = 'LIGHTING_OUTDOOR'
-                                THEN pm.target_value END) AS outdoor,
+                                THEN pm.%1$s END) AS outdoor,
                        MAX(CASE WHEN mt.code = 'LIGHTING_SWITCH_SOCKET'
-                                THEN pm.target_value END) AS switch_socket
+                                THEN pm.%1$s END) AS switch_socket
                 FROM projects p
                 JOIN project_metrics pm ON pm.project_id = p.id
                 JOIN metric_types mt    ON mt.id = pm.metric_type_id
@@ -62,7 +77,7 @@ public class LightingSplitRepository {
                    AND outdoor IS NOT NULL
                    AND switch_socket IS NOT NULL
                    AND (indoor + outdoor + switch_socket) > 0
-                """;
+                """.formatted(column);
 
         List<Reference> references = new ArrayList<>();
         try (

@@ -29,6 +29,12 @@ public class ProjectEditView extends BorderPane {
     private final Map<Node, Tab> fieldTabs = new IdentityHashMap<>();
     private final Map<Integer, TextField[]> metricFields = new LinkedHashMap<>();
     private final Map<Integer, TextField> departmentFields = new LinkedHashMap<>();
+
+    /** Beleuchtungs-Kennzahlen, die im eigenen Block oben angezeigt werden. */
+    private static final List<String> LIGHTING_CODES = List.of(
+            "LIGHTING_INDOOR", "LIGHTING_OUTDOOR", "LIGHTING_SWITCH_SOCKET", "LIGHTING_POINTS");
+    private final Label lightingSum = new Label();
+
     private final TextField name = new TextField();
     private final TextField status = new TextField();
     private final ComboBox<LookupItem> shipyard = new ComboBox<>();
@@ -51,6 +57,7 @@ public class ProjectEditView extends BorderPane {
         this.repository = repository;
         this.original = repository.findForEditing(projectId);
         getStyleClass().addAll("content", "project-edit");
+
         Label title = new Label("Projekt bearbeiten");
         title.getStyleClass().add("page-title");
         Label subtitle = new Label(original.shipName() + " · Projekt " + original.id());
@@ -61,6 +68,7 @@ public class ProjectEditView extends BorderPane {
         VBox header = new VBox(6, title, subtitle, help);
         header.setPadding(new Insets(0, 0, 16, 0));
         setTop(header);
+
         tabs.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);
         tabs.getStyleClass().add("project-edit-tabs");
         createGeneralTab();
@@ -149,23 +157,101 @@ public class ProjectEditView extends BorderPane {
 
     private void createMetricsTab() {
         Tab tab = tab("Kennzahlen");
+
+        // ---------- Beleuchtung (Soll und Ist getrennt) ----------
+        GridPane lighting = grid();
+        lighting.addRow(0, heading("Beleuchtung"), heading("Soll"), heading("Ist"));
+        int lightingRow = 1;
+        for (String code : LIGHTING_CODES) {
+            ProjectEditData.Metric m = metric(code);
+            if (m != null) {
+                addMetricRow(lighting, tab, lightingRow++, m, lightingLabel(code));
+            }
+        }
+        lightingSum.setWrapText(true);
+        lightingSum.getStyleClass().add("hint");
+        updateLightingSum();
+
+        // ---------- übrige Kennzahlen ----------
         GridPane grid = grid();
-        grid.addRow(0, heading("Kennzahl / Einheit"), heading("Soll"), heading("Ist"));
+        grid.addRow(0, heading("Weitere Kennzahlen / Einheit"), heading("Soll"), heading("Ist"));
         int row = 1;
         for (ProjectEditData.Metric m : original.metrics()) {
-            TextField target = new TextField(format(m.target()));
-            TextField actual = new TextField(format(m.actual()));
-            target.setId("edit-metric-" + m.code() + "-target");
-            actual.setId("edit-metric-" + m.code() + "-actual");
-            target.setPromptText("n. b."); actual.setPromptText("n. b.");
-            Label label = new Label(m.name() + (m.unit() == null ? "" : " [" + m.unit() + "]"));
-            label.setWrapText(true);
-            grid.addRow(row++, label, target, actual);
-            track(target, tab); track(actual, tab);
-            metricFields.put(m.id(), new TextField[]{target, actual});
+            if (LIGHTING_CODES.contains(m.code())) {
+                continue;
+            }
+            addMetricRow(grid, tab, row++, m,
+                    m.name() + (m.unit() == null ? "" : " [" + m.unit() + "]"));
         }
-        tab.setContent(scroll(new VBox(16, hint("Nur bekannte Werte ergänzen. Soll und Ist bleiben getrennt; "
-                + "geschätzte Werte bitte nicht als Ist ausweisen. Minutenwerte stehen in der angegebenen Einheit."), grid)));
+
+        tab.setContent(scroll(new VBox(16,
+                hint("Nur bekannte Werte ergänzen. Soll und Ist bleiben getrennt; "
+                        + "geschätzte Werte bitte nicht als Ist ausweisen. "
+                        + "Für die Ist-Aufteilung in der Kalkulation zählen nur Projekte, bei denen "
+                        + "Innen, Außen und Schalter/Steckdosen Ist alle eingetragen sind."),
+                lighting, lightingSum, grid)));
+    }
+
+    private void addMetricRow(GridPane grid, Tab tab, int row,
+                              ProjectEditData.Metric m, String labelText) {
+        TextField target = new TextField(format(m.target()));
+        TextField actual = new TextField(format(m.actual()));
+        target.setId("edit-metric-" + m.code() + "-target");
+        actual.setId("edit-metric-" + m.code() + "-actual");
+        target.setPromptText("n. b.");
+        actual.setPromptText("n. b.");
+        Label label = new Label(labelText);
+        label.setWrapText(true);
+        grid.addRow(row, label, target, actual);
+        track(target, tab);
+        track(actual, tab);
+        metricFields.put(m.id(), new TextField[]{target, actual});
+        if (LIGHTING_CODES.contains(m.code())) {
+            target.textProperty().addListener((o, a, b) -> updateLightingSum());
+            actual.textProperty().addListener((o, a, b) -> updateLightingSum());
+        }
+    }
+
+    private ProjectEditData.Metric metric(String code) {
+        return original.metrics().stream()
+                .filter(m -> code.equals(m.code()))
+                .findFirst().orElse(null);
+    }
+
+    private static String lightingLabel(String code) {
+        return switch (code) {
+            case "LIGHTING_INDOOR" -> "Innenbeleuchtung [Stk.]";
+            case "LIGHTING_OUTDOOR" -> "Außenbeleuchtung [Stk.]";
+            case "LIGHTING_SWITCH_SOCKET" -> "Schalter/Steckdosen [Stk.]";
+            default -> "Brennstellen gesamt [Stk.]";
+        };
+    }
+
+    /** Zeigt live die Summe der drei Teile für Soll und Ist. */
+    private void updateLightingSum() {
+        lightingSum.setText("Summe Innen + Außen + Schalter/Steckdosen:   Soll "
+                + partSum(0) + "   ·   Ist " + partSum(1));
+    }
+
+    private String partSum(int column) {
+        double sum = 0;
+        for (String code : LIGHTING_CODES.subList(0, 3)) {
+            ProjectEditData.Metric m = metric(code);
+            TextField[] fields = m == null ? null : metricFields.get(m.id());
+            if (fields == null) {
+                return "–";
+            }
+            try {
+                Double value = parseNumber(fields[column].getText());
+                if (value == null) {
+                    return "unvollständig";
+                }
+                sum += value;
+            } catch (IllegalArgumentException e) {
+                return "ungültige Eingabe";
+            }
+        }
+        return format(sum);
     }
 
     private void createDepartmentsTab() {
@@ -231,6 +317,7 @@ public class ProjectEditView extends BorderPane {
     }
 
     private Double number(String key) { return numeric(numbers.get(key), numbers.get(key).getPromptText()); }
+
     private Double numeric(TextField field, String label) {
         try { return parseNumber(field.getText()); }
         catch (IllegalArgumentException e) { invalid(field, label + ": " + e.getMessage()); return null; }
@@ -301,30 +388,37 @@ public class ProjectEditView extends BorderPane {
 
     private Tab tab(String title) { Tab t = new Tab(title); tabs.getTabs().add(t); return t; }
     private GridPane grid() { GridPane g = new GridPane(); g.setHgap(20); g.setVgap(14); return g; }
+
     private ScrollPane scroll(Node content) {
         VBox box = new VBox(content); box.setPadding(new Insets(22));
         box.getStyleClass().add("project-edit-body");
         ScrollPane scroll = new ScrollPane(box); scroll.setFitToWidth(true);
         scroll.getStyleClass().add("project-edit-scroll"); return scroll;
     }
+
     private Label hint(String text) { Label l = new Label(text); l.setWrapText(true); l.setMaxWidth(800); return l; }
     private Label heading(String text) { Label l = new Label(text); l.getStyleClass().add("detail-card-title"); return l; }
+
     private void add(GridPane grid, Tab tab, int row, String label, Node field) {
         Label title = new Label(label); title.setWrapText(true); title.setMaxWidth(240);
         grid.addRow(row, title, field); GridPane.setHgrow(field, Priority.ALWAYS);
         if (field instanceof Control control) control.setMaxWidth(Double.MAX_VALUE);
         track(field, tab);
     }
+
     private void track(Node node, Tab tab) {
         fieldTabs.put(node, tab);
     }
+
     private void invalid(Node field, String message) {
         tabs.getSelectionModel().select(fieldTabs.get(field)); field.requestFocus();
         throw new IllegalArgumentException(message);
     }
+
     private static void select(ComboBox<LookupItem> combo, Integer id) {
         if (id != null) combo.getItems().stream().filter(i -> i.id() == id).findFirst().ifPresent(combo::setValue);
     }
+
     private List<Object> currentState() {
         List<Object> state = new ArrayList<>();
         for (Node node : fieldTabs.keySet()) {
@@ -339,7 +433,9 @@ public class ProjectEditView extends BorderPane {
         }
         return state;
     }
+
     public boolean isDirty() { return !currentState().equals(savedState); }
+
     public boolean confirmDiscardChanges() {
         if (!isDirty()) return true;
         Alert alert = new Alert(Alert.AlertType.CONFIRMATION);
@@ -352,6 +448,7 @@ public class ProjectEditView extends BorderPane {
         alert.getButtonTypes().setAll(stay, discard);
         return alert.showAndWait().orElse(stay) == discard;
     }
+
     public void setOnCancel(Runnable onCancel) { this.onCancel = Objects.requireNonNull(onCancel); }
     public void setOnSaved(IntConsumer onSaved) { this.onSaved = Objects.requireNonNull(onSaved); }
 }

@@ -10,6 +10,7 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Types;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
@@ -17,13 +18,11 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
-//project repository erweitern mit den werten die in unsere Projektdetails aufgenommen werden sollten
-
 public class ProjectRepository {
 
-    public List<Project> findAll(){
-        String sql= """
-                SELECT 
+    public List<Project> findAll() {
+        String sql = """
+                SELECT
                     p.id,
                     p.ship_name,
                     sy.name AS shipyards,
@@ -31,21 +30,16 @@ public class ProjectRepository {
                     st.name AS ship_types,
                     p.project_status,
                     p.evaluation_relevance,
-
                     p.length_m,
                     p.width_m,
                     p.volume_gt,
                     p.area_sqm,
-
                     p.cable_calculated_km,
                     p.cable_offer_km,
                     p.cable_actual_km,
-
                     p.ring_cable_included,
-
                     p.offer_date,
                     p.order_date,
-
                     p.construction_start,
                     p.construction_end_planned,
                     p.construction_end_actual
@@ -57,19 +51,15 @@ public class ProjectRepository {
                 LEFT JOIN ship_categories sc
                     ON sc.id = st.category_id
                 ORDER BY p.ship_name COLLATE NOCASE
-                    
                 """;
-
         List<Project> projects = new ArrayList<>();
-
-        try(
+        try (
                 Connection connection = Database.connect();
                 PreparedStatement statement = connection.prepareStatement(sql);
-                ResultSet result = statement.executeQuery();
-        )
-        {
-            while(result.next()){
-                Project project = new Project(
+                ResultSet result = statement.executeQuery()
+        ) {
+            while (result.next()) {
+                projects.add(new Project(
                         result.getInt("id"),
                         result.getString("ship_name"),
                         result.getString("shipyards"),
@@ -77,31 +67,23 @@ public class ProjectRepository {
                         result.getString("ship_types"),
                         result.getString("project_status"),
                         result.getInt("evaluation_relevance") == 1,
-
                         readDouble(result, "length_m"),
                         readDouble(result, "width_m"),
                         readDouble(result, "volume_gt"),
                         readDouble(result, "area_sqm"),
-
                         readDouble(result, "cable_calculated_km"),
                         readDouble(result, "cable_offer_km"),
                         readDouble(result, "cable_actual_km"),
-
                         result.getInt("ring_cable_included") == 1,
-
                         result.getString("offer_date"),
                         result.getString("order_date"),
-
                         result.getString("construction_start"),
                         result.getString("construction_end_planned"),
                         result.getString("construction_end_actual")
-                );
-
-                projects.add(project);
+                ));
             }
-
         } catch (SQLException e) {
-            throw new RuntimeException("Projekte konnten nicht geladen werden",e);
+            throw new RuntimeException("Projekte konnten nicht geladen werden", e);
         }
         return projects;
     }
@@ -119,7 +101,7 @@ public class ProjectRepository {
         String sql = """
                 SELECT p.*, st.category_id
                 FROM projects p
-                JOIN ship_types st ON st.id = p.ship_type_id
+                LEFT JOIN ship_types st ON st.id = p.ship_type_id
                 WHERE p.id = ?
                 """;
         try (Connection connection = Database.connect();
@@ -163,10 +145,9 @@ public class ProjectRepository {
                         }
                     }
                 }
-                Number shipyard = (Number) r.getObject("shipyard_id");
                 return new ProjectEditData(r.getInt("id"),
-                        shipyard == null ? null : shipyard.intValue(),
-                        r.getInt("category_id"), r.getInt("ship_type_id"),
+                        readInt(r, "shipyard_id"),
+                        readInt(r, "category_id"), readInt(r, "ship_type_id"),
                         r.getString("ship_name"), r.getString("project_status"),
                         r.getInt("evaluation_relevance") == 1,
                         readDouble(r, "length_m"), readDouble(r, "width_m"),
@@ -184,9 +165,7 @@ public class ProjectRepository {
         }
     }
 
-    /** Projekt und zugehörige Werte werden gemeinsam gespeichert oder zurückgerollt.
-     * Es wird ausschließlich die vorhandene Projekt-ID aktualisiert.
-     */
+    /** Projekt und zugehörige Werte werden gemeinsam gespeichert oder zurückgerollt. */
     public void update(ProjectEditData project) {
         validateEdit(project);
         String sql = """
@@ -203,22 +182,24 @@ public class ProjectRepository {
         try (Connection connection = Database.connect()) {
             connection.setAutoCommit(false);
             try {
-                try (PreparedStatement check = connection.prepareStatement(
-                        "SELECT 1 FROM ship_types WHERE id = ? AND category_id = ?")) {
-                    check.setInt(1, project.shipTypeId());
-                    check.setInt(2, project.categoryId());
-                    try (ResultSet r = check.executeQuery()) {
-                        if (!r.next()) {
-                            throw new IllegalArgumentException("Schiffstyp und Kategorie passen nicht zusammen.");
+                // Nur prüfen, wenn Kategorie UND Schiffstyp gewählt sind
+                if (project.shipTypeId() != null && project.categoryId() != null) {
+                    try (PreparedStatement check = connection.prepareStatement(
+                            "SELECT 1 FROM ship_types WHERE id = ? AND category_id = ?")) {
+                        check.setInt(1, project.shipTypeId());
+                        check.setInt(2, project.categoryId());
+                        try (ResultSet r = check.executeQuery()) {
+                            if (!r.next()) {
+                                throw new IllegalArgumentException("Schiffstyp und Kategorie passen nicht zusammen.");
+                            }
                         }
                     }
                 }
                 try (PreparedStatement statement = connection.prepareStatement(sql)) {
-                    if (project.shipyardId() == null) statement.setNull(1, java.sql.Types.INTEGER);
-                    else statement.setInt(1, project.shipyardId());
-                    statement.setInt(2, project.shipTypeId());
+                    setNullableInt(statement, 1, project.shipyardId());
+                    setNullableInt(statement, 2, project.shipTypeId());
                     statement.setString(3, project.shipName().trim());
-                    statement.setString(4, project.status().trim());
+                    statement.setString(4, optionalText(project.status()));
                     setNullableDouble(statement, 5, project.lengthM());
                     setNullableDouble(statement, 6, project.widthM());
                     setNullableDouble(statement, 7, project.volumeGt());
@@ -270,10 +251,12 @@ public class ProjectRepository {
                      """)) {
             for (ProjectEditData.Metric metric : project.metrics()) {
                 if (metric.target() == null && metric.actual() == null) {
-                    clear.setInt(1, project.id()); clear.setInt(2, metric.id());
+                    clear.setInt(1, project.id());
+                    clear.setInt(2, metric.id());
                     clear.executeUpdate();
                 } else {
-                    statement.setInt(1, project.id()); statement.setInt(2, metric.id());
+                    statement.setInt(1, project.id());
+                    statement.setInt(2, metric.id());
                     setNullableDouble(statement, 3, metric.target());
                     setNullableDouble(statement, 4, metric.actual());
                     statement.executeUpdate();
@@ -295,21 +278,23 @@ public class ProjectRepository {
             for (ProjectEditData.Department department : project.departments()) {
                 String value = optionalText(department.value());
                 if (value == null) {
-                    clear.setInt(1, project.id()); clear.setInt(2, department.id());
+                    clear.setInt(1, project.id());
+                    clear.setInt(2, department.id());
                     clear.executeUpdate();
                 } else {
-                    statement.setInt(1, project.id()); statement.setInt(2, department.id());
-                    statement.setString(3, value); statement.executeUpdate();
+                    statement.setInt(1, project.id());
+                    statement.setInt(2, department.id());
+                    statement.setString(3, value);
+                    statement.executeUpdate();
                 }
             }
         }
     }
 
+    /** Pflicht ist nur noch der Schiffsname. */
     private static void validateEdit(ProjectEditData p) {
-        if (p.id() <= 0 || p.shipTypeId() <= 0 || p.categoryId() <= 0
-                || p.shipName() == null || p.shipName().isBlank()
-                || p.status() == null || p.status().isBlank()) {
-            throw new IllegalArgumentException("Schiffsname, Status, Kategorie und Schiffstyp sind Pflichtfelder.");
+        if (p.id() <= 0 || p.shipName() == null || p.shipName().isBlank()) {
+            throw new IllegalArgumentException("Der Schiffsname ist ein Pflichtfeld.");
         }
         Double[] values = {p.lengthM(), p.widthM(), p.volumeGt(), p.areaSqm(),
                 p.cableCalculatedKm(), p.cableOfferKm(), p.cableActualKm()};
@@ -319,7 +304,8 @@ public class ProjectRepository {
             if (m.id() <= 0 || !metricIds.add(m.id())) {
                 throw new IllegalArgumentException("Eine Kennzahl ist ungültig oder doppelt vorhanden.");
             }
-            validateNumber(m.target()); validateNumber(m.actual());
+            validateNumber(m.target());
+            validateNumber(m.actual());
         }
         Set<Integer> departmentIds = new HashSet<>();
         for (ProjectEditData.Department d : p.departments()) {
@@ -345,12 +331,17 @@ public class ProjectRepository {
     }
 
     private static String optionalText(String value) {
-        return value == null || value.isBlank() ? null : value;
+        return value == null || value.isBlank() ? null : value.trim();
     }
 
     private static Double readDouble(ResultSet result, String column) throws SQLException {
         Object value = result.getObject(column);
         return value instanceof Number number ? number.doubleValue() : null;
+    }
+
+    private static Integer readInt(ResultSet result, String column) throws SQLException {
+        Object value = result.getObject(column);
+        return value instanceof Number number ? number.intValue() : null;
     }
 
     public List<LookupItem> findCategories() {
@@ -368,54 +359,36 @@ public class ProjectRepository {
             WHERE category_id = ?
             ORDER BY name COLLATE NOCASE
             """;
-
         List<LookupItem> items = new ArrayList<>();
-
         try (
                 Connection connection = Database.connect();
                 PreparedStatement statement = connection.prepareStatement(sql)
         ) {
             statement.setInt(1, categoryId);
-
             try (ResultSet result = statement.executeQuery()) {
                 while (result.next()) {
-                    items.add(new LookupItem(
-                            result.getInt("id"),
-                            result.getString("name")
-                    ));
+                    items.add(new LookupItem(result.getInt("id"), result.getString("name")));
                 }
             }
-
             return items;
-
         } catch (SQLException e) {
-            throw new RuntimeException(
-                    "Schiffstypen konnten nicht geladen werden", e
-            );
+            throw new RuntimeException("Schiffstypen konnten nicht geladen werden", e);
         }
     }
 
     private List<LookupItem> findLookupItems(String sql) {
         List<LookupItem> items = new ArrayList<>();
-
         try (
                 Connection connection = Database.connect();
                 PreparedStatement statement = connection.prepareStatement(sql);
                 ResultSet result = statement.executeQuery()
         ) {
             while (result.next()) {
-                items.add(new LookupItem(
-                        result.getInt("id"),
-                        result.getString("name")
-                ));
+                items.add(new LookupItem(result.getInt("id"), result.getString("name")));
             }
-
             return items;
-
         } catch (SQLException e) {
-            throw new RuntimeException(
-                    "Stammdaten konnten nicht geladen werden", e
-            );
+            throw new RuntimeException("Stammdaten konnten nicht geladen werden", e);
         }
     }
 
@@ -438,77 +411,57 @@ public class ProjectRepository {
                 ?, ?
             )
             """;
-
         try (
                 Connection connection = Database.connect();
                 PreparedStatement statement = connection.prepareStatement(sql)
         ) {
-            if (project.shipyardId() == null) {
-                statement.setNull(1, java.sql.Types.INTEGER);
-            } else {
-                statement.setInt(1, project.shipyardId());
-            }
-
-            statement.setInt(2, project.shipTypeId());
+            setNullableInt(statement, 1, project.shipyardId());
+            setNullableInt(statement, 2, project.shipTypeId());
             statement.setString(3, project.shipName());
-            statement.setString(4, project.status());
-
+            statement.setString(4, optionalText(project.status()));
             setNullableDouble(statement, 5, project.lengthM());
             setNullableDouble(statement, 6, project.widthM());
             setNullableDouble(statement, 7, project.volumeGt());
             setNullableDouble(statement, 8, project.areaSqm());
-
             setNullableDouble(statement, 9, project.cableCalculatedKm());
             setNullableDouble(statement, 10, project.cableOfferKm());
             setNullableDouble(statement, 11, project.cableActualKm());
-
             statement.setInt(12, project.ringCableIncluded() ? 1 : 0);
-
             setDate(statement, 13, project.offerDate());
             setDate(statement, 14, project.orderDate());
             setDate(statement, 15, project.constructionStart());
             setDate(statement, 16, project.constructionEndPlanned());
             setDate(statement, 17, project.constructionEndActual());
-
             statement.executeUpdate();
-
             try (
                     PreparedStatement idStatement =
-                            connection.prepareStatement(
-                                    "SELECT last_insert_rowid()"
-                            );
+                            connection.prepareStatement("SELECT last_insert_rowid()");
                     ResultSet result = idStatement.executeQuery()
             ) {
                 return result.getInt(1);
             }
-
         } catch (SQLException e) {
-            throw new RuntimeException(
-                    "Projekt konnte nicht gespeichert werden", e
-            );
+            throw new RuntimeException("Projekt konnte nicht gespeichert werden", e);
         }
     }
 
-    private void setNullableDouble(
-            PreparedStatement statement,
-            int index,
-            Double value
-    ) throws SQLException {
+    private void setNullableInt(PreparedStatement statement, int index, Integer value) throws SQLException {
         if (value == null) {
-            statement.setNull(index, java.sql.Types.REAL);
+            statement.setNull(index, Types.INTEGER);
+        } else {
+            statement.setInt(index, value);
+        }
+    }
+
+    private void setNullableDouble(PreparedStatement statement, int index, Double value) throws SQLException {
+        if (value == null) {
+            statement.setNull(index, Types.REAL);
         } else {
             statement.setDouble(index, value);
         }
     }
 
-    private void setDate(
-            PreparedStatement statement,
-            int index,
-            java.time.LocalDate value
-    ) throws SQLException {
-        statement.setString(
-                index,
-                value == null ? null : value.toString()
-        );
+    private void setDate(PreparedStatement statement, int index, LocalDate value) throws SQLException {
+        statement.setString(index, value == null ? null : value.toString());
     }
 }

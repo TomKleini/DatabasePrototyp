@@ -4,7 +4,6 @@ import javafx.beans.property.SimpleStringProperty;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.control.Button;
-import javafx.scene.control.CheckBox;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
@@ -32,19 +31,17 @@ import java.util.stream.Stream;
 
 /**
  * Kalkulation Beleuchtung mit gemeinsamen Filtern und fünf Reitern.
- * Vorhandene Karten werden einmal erstellt und beim Wechsel beibehalten.
+ * Es werden immer ALLE Projekte einbezogen (kein Filter "auswertungsrelevant" mehr).
  */
 public class KalkulationView extends ScrollPane {
-
     private static final String ALL_CATEGORIES = "Alle Kategorien";
     private static final String ALL_SHIP_TYPES = "Alle Schiffstypen";
-
+    /** Immer alle Projekte einbeziehen. */
+    private static final boolean ONLY_RELEVANT = false;
     /** Ab so vielen Ist-Werten wird mit Ist statt Soll gerechnet. */
     private static final int MIN_N = 3;
-
     private static final NumberFormat NUMBER =
             NumberFormat.getNumberInstance(Locale.GERMANY);
-
     static {
         NUMBER.setMaximumFractionDigits(1);
     }
@@ -88,25 +85,21 @@ public class KalkulationView extends ScrollPane {
             LightingKpiRow::lightingPointsTarget,
             LightingKpiRow::lightingPointsActual
     );
-
     private static final Kpi IOS = new Kpi(
             "IOs",
             LightingKpiRow::ioTarget,
             LightingKpiRow::ioActual
     );
-
     private static final Kpi TIME_LIGHTING_POINT = new Kpi(
             "Minuten pro Brennstelle",
             LightingKpiRow::minPerLightingPointTarget,
             LightingKpiRow::minPerLightingPointActual
     );
-
     private static final Kpi TIME_IO_ENGINEERING = new Kpi(
             "Minuten pro IO Engineering",
             LightingKpiRow::minPerIoEngineeringTarget,
             LightingKpiRow::minPerIoEngineeringActual
     );
-
     private static final Kpi TIME_IO_DELIVERY = new Kpi(
             "Minuten pro IO Abgabe",
             LightingKpiRow::minPerIoDeliveryTarget,
@@ -116,35 +109,26 @@ public class KalkulationView extends ScrollPane {
     private final KpiRepository repository;
     private List<LightingKpiRow> allRows = List.of();
     private List<LightingKpiRow> rows = List.of();
-
     private final ComboBox<String> categoryFilter = new ComboBox<>();
     private final ComboBox<String> shipTypeFilter = new ComboBox<>();
     private final Label correlationBasis = new Label();
-
     /** Verhindert, dass beim Befüllen der Filter mehrfach gerechnet wird. */
     private boolean updatingFilters = false;
-    private final CheckBox onlyRelevant =
-            new CheckBox("Nur auswertungsrelevante Projekte");
     private final Label projectCount = new Label();
-
     private final TextField lightingPointsInput = new TextField();
     private final TextField ioInput = new TextField();
     private final TextField hourlyRateInput = new TextField();
     private final Label estimateHint = new Label();
-
     private final TableView<EstimateLine> estimateTable = new TableView<>();
     private final TableView<KpiLine> kpiTable = new TableView<>();
-    private final TableView<CorrelationLine> correlationTable =
-            new TableView<>();
+    private final TableView<CorrelationLine> correlationTable = new TableView<>();
     private final TableView<LightingKpiRow> dataTable = new TableView<>();
-
     private final RechenwegCard rechenweg = new RechenwegCard();
     private final KorrelationsMatrixCard matrix = new KorrelationsMatrixCard();
     private final KombiSchaetzungCard kombi = new KombiSchaetzungCard();
 
     public KalkulationView(KpiRepository repository) {
         this.repository = repository;
-
         setFitToWidth(true);
         setFitToHeight(true);
         setHbarPolicy(ScrollBarPolicy.NEVER);
@@ -153,14 +137,12 @@ public class KalkulationView extends ScrollPane {
 
         Label pageTitle = new Label("Kalkulation Beleuchtung");
         pageTitle.getStyleClass().add("page-title");
-
         Label description = new Label(
                 "Erfahrungswerte aus bisherigen Projekten und "
                         + "Aufwandsschätzung für neue Projekte"
         );
         description.getStyleClass().add("page-description");
         description.setWrapText(true);
-
         VBox heading = new VBox(4, pageTitle, description);
 
         categoryFilter.setPrefWidth(210);
@@ -170,16 +152,12 @@ public class KalkulationView extends ScrollPane {
                 applyFilter();
             }
         });
-
         shipTypeFilter.setPrefWidth(210);
         shipTypeFilter.setOnAction(event -> {
             if (!updatingFilters) {
                 applyFilter();
             }
         });
-
-        onlyRelevant.setSelected(true);
-        onlyRelevant.setOnAction(event -> reload());
 
         Button refreshButton = new Button("Aktualisieren");
         refreshButton.getStyleClass().add("calculation-refresh-button");
@@ -189,19 +167,16 @@ public class KalkulationView extends ScrollPane {
         categoryGroup.setAlignment(Pos.CENTER_LEFT);
         HBox shipTypeGroup = new HBox(8, new Label("Schiffstyp:"), shipTypeFilter);
         shipTypeGroup.setAlignment(Pos.CENTER_LEFT);
-
-        FlowPane filters = new FlowPane(16, 10, categoryGroup, shipTypeGroup,
-                onlyRelevant, refreshButton);
+        FlowPane filters = new FlowPane(16, 10, categoryGroup, shipTypeGroup, refreshButton);
         filters.setAlignment(Pos.CENTER_LEFT);
         filters.getStyleClass().add("calculation-filter-controls");
 
         projectCount.setWrapText(true);
         projectCount.getStyleClass().add("hint");
-        Label filterHint = new Label("Die Filter gelten für alle Reiter. "
-                + "Je nach benötigten Werten können die Karten unterschiedlich viele Projekte verwenden.");
+        Label filterHint = new Label("Die Filter gelten für alle Reiter. Es werden alle Projekte einbezogen; "
+                + "je nach benötigten Werten können die Karten unterschiedlich viele Projekte verwenden.");
         filterHint.setWrapText(true);
         filterHint.getStyleClass().add("hint");
-
         VBox filterCard = new VBox(8, filters, projectCount, filterHint);
         filterCard.getStyleClass().add("calculation-filter-card");
 
@@ -235,44 +210,31 @@ public class KalkulationView extends ScrollPane {
                         buildDataCard())
         );
 
-        VBox content = new VBox(
-                16,
-                heading,
-                filterCard,
-                tabs
-        );
+        VBox content = new VBox(16, heading, filterCard, tabs);
         content.getStyleClass().add("content");
         content.getStyleClass().add("calculation-content");
         content.setMinHeight(0);
         content.setMinWidth(0);
         VBox.setVgrow(tabs, Priority.ALWAYS);
-
         setContent(content);
         reload();
     }
 
     /** Daten neu aus der Datenbank laden (z. B. nach neuem Projekt). */
     public void reload() {
-        allRows = repository.findLightingData(onlyRelevant.isSelected());
-
+        allRows = repository.findLightingData(ONLY_RELEVANT);
         String previous = categoryFilter.getValue();
-
         List<String> categories = allRows.stream()
                 .map(LightingKpiRow::category)
                 .filter(category -> category != null && !category.isBlank())
                 .distinct()
                 .sorted(String.CASE_INSENSITIVE_ORDER)
                 .toList();
-
         updatingFilters = true;
         categoryFilter.getItems().setAll(ALL_CATEGORIES);
         categoryFilter.getItems().addAll(categories);
-        categoryFilter.setValue(
-                categories.contains(previous) ? previous : ALL_CATEGORIES
-        );
-
+        categoryFilter.setValue(categories.contains(previous) ? previous : ALL_CATEGORIES);
         updatingFilters = false;
-
         updateShipTypeOptions();
         applyFilter();
     }
@@ -280,7 +242,6 @@ public class KalkulationView extends ScrollPane {
     /** Schiffstypen passend zur gewählten Kategorie anbieten. */
     private void updateShipTypeOptions() {
         String previous = shipTypeFilter.getValue();
-
         List<String> shipTypes = allRows.stream()
                 .filter(this::matchesCategory)
                 .map(LightingKpiRow::shipType)
@@ -288,13 +249,10 @@ public class KalkulationView extends ScrollPane {
                 .distinct()
                 .sorted(String.CASE_INSENSITIVE_ORDER)
                 .toList();
-
         updatingFilters = true;
         shipTypeFilter.getItems().setAll(ALL_SHIP_TYPES);
         shipTypeFilter.getItems().addAll(shipTypes);
-        shipTypeFilter.setValue(
-                shipTypes.contains(previous) ? previous : ALL_SHIP_TYPES
-        );
+        shipTypeFilter.setValue(shipTypes.contains(previous) ? previous : ALL_SHIP_TYPES);
         updatingFilters = false;
     }
 
@@ -317,51 +275,35 @@ public class KalkulationView extends ScrollPane {
                 .filter(this::matchesCategory)
                 .filter(this::matchesShipType)
                 .toList();
-
         projectCount.setText(rows.size() + " Projekte mit Beleuchtungsdaten");
         correlationBasis.setText(describeBasis());
-
         dataTable.getItems().setAll(rows);
         updateKpis();
         updateCorrelations();
         calculate();
         rechenweg.setDaten(rows);
-        matrix.setFilter(
-                ALL_CATEGORIES.equals(categoryFilter.getValue()) ? null : categoryFilter.getValue(),
-                ALL_SHIP_TYPES.equals(shipTypeFilter.getValue()) ? null : shipTypeFilter.getValue(),
-                onlyRelevant.isSelected()
-        );
-
-        kombi.setFilter(
-                ALL_CATEGORIES.equals(categoryFilter.getValue()) ? null : categoryFilter.getValue(),
-                ALL_SHIP_TYPES.equals(shipTypeFilter.getValue()) ? null : shipTypeFilter.getValue(),
-                onlyRelevant.isSelected()
-        );
+        String category = ALL_CATEGORIES.equals(categoryFilter.getValue()) ? null : categoryFilter.getValue();
+        String shipType = ALL_SHIP_TYPES.equals(shipTypeFilter.getValue()) ? null : shipTypeFilter.getValue();
+        matrix.setFilter(category, shipType, ONLY_RELEVANT);
+        kombi.setFilter(category, shipType, ONLY_RELEVANT);
     }
 
     // ------------------------------------------------------------------
     // Aufbau der Karten
     // ------------------------------------------------------------------
 
-    /** Eigener Scrollbereich pro Reiter; globale Filter bleiben sichtbar.
-     * Die Karten werden beim Reiterwechsel nicht neu aufgebaut. Eingaben und
-     * unabhängige Basis-Auswahlen bleiben daher erhalten.
-     */
     private Tab calculationTab(String title, String description, Node... cards) {
         Label intro = new Label(description);
         intro.setWrapText(true);
         intro.getStyleClass().add("calculation-tab-intro");
-
         VBox body = new VBox(16, intro);
         body.getChildren().addAll(cards);
         body.getStyleClass().add("calculation-tab-body");
         body.setMinWidth(0);
-
         ScrollPane scroll = new ScrollPane(body);
         scroll.setFitToWidth(true);
         scroll.setHbarPolicy(ScrollBarPolicy.NEVER);
         scroll.getStyleClass().add("calculation-tab-scroll");
-
         Tab tab = new Tab(title, scroll);
         tab.setClosable(false);
         return tab;
@@ -371,15 +313,12 @@ public class KalkulationView extends ScrollPane {
         lightingPointsInput.setPromptText("z. B. 850");
         ioInput.setPromptText("leer lassen = aus Brennstellen schätzen");
         hourlyRateInput.setPromptText("optional, z. B. 85");
-
         lightingPointsInput.setOnAction(event -> calculate());
         ioInput.setOnAction(event -> calculate());
         hourlyRateInput.setOnAction(event -> calculate());
-
         Button calculateButton = new Button("Berechnen");
         calculateButton.getStyleClass().add("primary-button");
         calculateButton.setOnAction(event -> calculate());
-
         GridPane inputs = new GridPane();
         inputs.setHgap(10);
         inputs.setVgap(8);
@@ -388,27 +327,19 @@ public class KalkulationView extends ScrollPane {
         inputs.addRow(2, new Label("Stundensatz (€/h):"), hourlyRateInput);
         inputs.add(calculateButton, 1, 3);
         lightingPointsInput.setPrefWidth(260);
-
         addColumn(estimateTable, "Tätigkeit", EstimateLine::activity);
         addColumn(estimateTable, "Menge", line -> format(line.quantity()));
-        addColumn(estimateTable, "Min. pro Einheit",
-                line -> format(line.minutesPerUnit()));
+        addColumn(estimateTable, "Min. pro Einheit", line -> format(line.minutesPerUnit()));
         addColumn(estimateTable, "Basis", EstimateLine::basis);
         addColumn(estimateTable, "Stunden", line -> format(line.hours()));
         addColumn(estimateTable, "Spanne (h)",
-                line -> format(line.hoursLow()) + " – "
-                        + format(line.hoursHigh()));
+                line -> format(line.hoursLow()) + " – " + format(line.hoursHigh()));
         addColumn(estimateTable, "Kosten (€)", line -> format(line.cost()));
-
         estimateTable.setPrefHeight(170);
         TableAutoSize.install(estimateTable);
-        estimateTable.setPlaceholder(
-                new Label("Brennstellen und/oder IOs eingeben und berechnen.")
-        );
-
+        estimateTable.setPlaceholder(new Label("Brennstellen und/oder IOs eingeben und berechnen."));
         estimateHint.getStyleClass().add("hint");
         estimateHint.setWrapText(true);
-
         return card("Aufwandsschätzung", inputs, estimateTable, estimateHint);
     }
 
@@ -418,22 +349,15 @@ public class KalkulationView extends ScrollPane {
         addColumn(kpiTable, "Median Soll", line -> format(line.target().median()));
         addColumn(kpiTable, "n Ist", line -> String.valueOf(line.actual().n()));
         addColumn(kpiTable, "Median Ist", line -> format(line.actual().median()));
-        addColumn(kpiTable, "Spanne Ist (Q1 – Q3)",
-                line -> range(line.actual()));
+        addColumn(kpiTable, "Spanne Ist (Q1 – Q3)", line -> range(line.actual()));
         addColumn(kpiTable, "Ist / Soll (Median)",
                 line -> line.ratio().isEmpty()
                         ? "–"
-                        : String.format(Locale.GERMANY, "%.2f",
-                        line.ratio().median()));
-
+                        : String.format(Locale.GERMANY, "%.2f", line.ratio().median()));
         kpiTable.setPrefHeight(190);
         TableAutoSize.install(kpiTable);
-
-        Label hint = new Label(
-                "Ist / Soll > 1 bedeutet: Es wurde mehr gebraucht als geplant."
-        );
+        Label hint = new Label("Ist / Soll > 1 bedeutet: Es wurde mehr gebraucht als geplant.");
         hint.getStyleClass().add("hint");
-
         return card("Kennzahlen", kpiTable, hint);
     }
 
@@ -443,27 +367,19 @@ public class KalkulationView extends ScrollPane {
         addColumn(correlationTable, "r", line -> line.regression() == null
                 ? "–"
                 : String.format(Locale.GERMANY, "%.2f", line.regression().r()));
-        addColumn(correlationTable, "Stärke",
-                line -> strength(line.regression()));
+        addColumn(correlationTable, "Stärke", line -> strength(line.regression()));
         addColumn(correlationTable, "Formel (y = a + b · x)",
                 line -> line.regression() == null
                         ? "–"
                         : "y = " + format(line.regression().intercept())
-                        + " + " + String.format(Locale.GERMANY, "%.3f",
-                        line.regression().slope()) + " · x");
-
+                        + " + " + String.format(Locale.GERMANY, "%.3f", line.regression().slope()) + " · x");
         correlationTable.setPrefHeight(220);
         TableAutoSize.install(correlationTable);
-
-        Label hint = new Label(
-                "r nahe 1 oder −1 = starker Zusammenhang, nahe 0 = keiner. "
-                        + "Bei kleinem n nur als Tendenz lesen."
-        );
+        Label hint = new Label("r nahe 1 oder −1 = starker Zusammenhang, nahe 0 = keiner. "
+                + "Bei kleinem n nur als Tendenz lesen.");
         hint.getStyleClass().add("hint");
-
         correlationBasis.getStyleClass().add("hint");
         correlationBasis.setWrapText(true);
-
         return card("Zusammenhänge", correlationBasis, correlationTable, hint);
     }
 
@@ -474,31 +390,19 @@ public class KalkulationView extends ScrollPane {
         addColumn(dataTable, "Status", LightingKpiRow::status);
         addColumn(dataTable, "Volumen (GT)", row -> format(row.volumeGt()));
         addColumn(dataTable, "Fläche (m²)", row -> format(row.areaSqm()));
-        addColumn(dataTable, "Brennst. Soll",
-                row -> format(row.lightingPointsTarget()));
-        addColumn(dataTable, "Brennst. Ist",
-                row -> format(row.lightingPointsActual()));
+        addColumn(dataTable, "Brennst. Soll", row -> format(row.lightingPointsTarget()));
+        addColumn(dataTable, "Brennst. Ist", row -> format(row.lightingPointsActual()));
         addColumn(dataTable, "IOs Soll", row -> format(row.ioTarget()));
         addColumn(dataTable, "IOs Ist", row -> format(row.ioActual()));
-        addColumn(dataTable, "Min/BS Soll",
-                row -> format(row.minPerLightingPointTarget()));
-        addColumn(dataTable, "Min/BS Ist",
-                row -> format(row.minPerLightingPointActual()));
-        addColumn(dataTable, "Min/IO Eng. Soll",
-                row -> format(row.minPerIoEngineeringTarget()));
-        addColumn(dataTable, "Min/IO Eng. Ist",
-                row -> format(row.minPerIoEngineeringActual()));
-        addColumn(dataTable, "Min/IO Abg. Soll",
-                row -> format(row.minPerIoDeliveryTarget()));
-        addColumn(dataTable, "Min/IO Abg. Ist",
-                row -> format(row.minPerIoDeliveryActual()));
-
+        addColumn(dataTable, "Min/BS Soll", row -> format(row.minPerLightingPointTarget()));
+        addColumn(dataTable, "Min/BS Ist", row -> format(row.minPerLightingPointActual()));
+        addColumn(dataTable, "Min/IO Eng. Soll", row -> format(row.minPerIoEngineeringTarget()));
+        addColumn(dataTable, "Min/IO Eng. Ist", row -> format(row.minPerIoEngineeringActual()));
+        addColumn(dataTable, "Min/IO Abg. Soll", row -> format(row.minPerIoDeliveryTarget()));
+        addColumn(dataTable, "Min/IO Abg. Ist", row -> format(row.minPerIoDeliveryActual()));
         dataTable.setPrefHeight(350);
         TableAutoSize.install(dataTable);
-        dataTable.setPlaceholder(
-                new Label("Keine Projekte mit Beleuchtungsdaten gefunden.")
-        );
-
+        dataTable.setPlaceholder(new Label("Keine Projekte mit Beleuchtungsdaten gefunden."));
         return card("Datengrundlage", dataTable);
     }
 
@@ -508,26 +412,20 @@ public class KalkulationView extends ScrollPane {
 
     private void updateKpis() {
         List<KpiLine> lines = new ArrayList<>();
-
-        Stream.of(LIGHTING_POINTS, IOS, TIME_LIGHTING_POINT,
-                        TIME_IO_ENGINEERING, TIME_IO_DELIVERY)
+        Stream.of(LIGHTING_POINTS, IOS, TIME_LIGHTING_POINT, TIME_IO_ENGINEERING, TIME_IO_DELIVERY)
                 .forEach(kpi -> lines.add(new KpiLine(
                         kpi.name(),
                         summarize(kpi.target()),
                         summarize(kpi.actual()),
                         KpiStatistics.summarize(rows.stream()
-                                .map(row -> ratio(
-                                        kpi.actual().apply(row),
-                                        kpi.target().apply(row)))
+                                .map(row -> ratio(kpi.actual().apply(row), kpi.target().apply(row)))
                                 .toList())
                 )));
-
         kpiTable.getItems().setAll(lines);
     }
 
     private void updateCorrelations() {
         List<CorrelationLine> lines = new ArrayList<>();
-
         addCorrelation(lines, "Brennstellen aus Länge (m)",
                 LightingKpiRow::lengthM, LightingKpiRow::lightingPoints);
         addCorrelation(lines, "Brennstellen aus GT/BRZ",
@@ -537,12 +435,9 @@ public class KalkulationView extends ScrollPane {
         addCorrelation(lines, "IOs aus Brennstellen",
                 LightingKpiRow::lightingPoints, LightingKpiRow::ioCount);
         addCorrelation(lines, "Min/Brennstelle (Ist) aus Brennstellen (Ist)",
-                LightingKpiRow::lightingPointsActual,
-                LightingKpiRow::minPerLightingPointActual);
+                LightingKpiRow::lightingPointsActual, LightingKpiRow::minPerLightingPointActual);
         addCorrelation(lines, "Min/IO Engineering (Ist) aus IOs (Ist)",
-                LightingKpiRow::ioActual,
-                LightingKpiRow::minPerIoEngineeringActual);
-
+                LightingKpiRow::ioActual, LightingKpiRow::minPerIoEngineeringActual);
         correlationTable.getItems().setAll(lines);
     }
 
@@ -554,36 +449,26 @@ public class KalkulationView extends ScrollPane {
     ) {
         List<Double> xs = rows.stream().map(x).toList();
         List<Double> ys = rows.stream().map(y).toList();
-
-        lines.add(new CorrelationLine(
-                name,
-                KpiStatistics.countPairs(xs, ys),
-                KpiStatistics.regression(xs, ys)
-        ));
+        lines.add(new CorrelationLine(name, KpiStatistics.countPairs(xs, ys), KpiStatistics.regression(xs, ys)));
     }
 
     private void calculate() {
         Double lightingPoints = parseInput(lightingPointsInput);
         Double ios = parseInput(ioInput);
         Double hourlyRate = parseInput(hourlyRateInput);
-
         estimateTable.getItems().clear();
-
         if (lightingPoints == null && ios == null) {
             estimateHint.setText("");
             return;
         }
-
         List<String> hints = new ArrayList<>();
         String ioLabel = "";
-
         // IOs fehlen -> über Regression aus den Brennstellen schätzen
         if (ios == null && lightingPoints != null) {
             KpiStatistics.Regression regression = KpiStatistics.regression(
                     rows.stream().map(LightingKpiRow::lightingPoints).toList(),
                     rows.stream().map(LightingKpiRow::ioCount).toList()
             );
-
             if (regression != null && regression.n() >= MIN_N) {
                 ios = Math.max(0, regression.predict(lightingPoints));
                 ioLabel = " (IOs geschätzt)";
@@ -591,30 +476,20 @@ public class KalkulationView extends ScrollPane {
                         + String.format(Locale.GERMANY, "%.2f", regression.r())
                         + ", n = " + regression.n() + ").");
             } else {
-                hints.add("IOs konnten nicht geschätzt werden: "
-                        + "zu wenige Projekte mit Brennstellen und IOs.");
+                hints.add("IOs konnten nicht geschätzt werden: zu wenige Projekte mit Brennstellen und IOs.");
             }
         }
-
         List<EstimateLine> lines = new ArrayList<>();
-
         if (lightingPoints != null) {
-            addEstimate(lines, hints, "Brennstellen",
-                    lightingPoints, TIME_LIGHTING_POINT, hourlyRate);
+            addEstimate(lines, hints, "Brennstellen", lightingPoints, TIME_LIGHTING_POINT, hourlyRate);
         }
-
         if (ios != null) {
-            addEstimate(lines, hints, "IO Engineering" + ioLabel,
-                    ios, TIME_IO_ENGINEERING, hourlyRate);
-            addEstimate(lines, hints, "IO Abgabe" + ioLabel,
-                    ios, TIME_IO_DELIVERY, hourlyRate);
+            addEstimate(lines, hints, "IO Engineering" + ioLabel, ios, TIME_IO_ENGINEERING, hourlyRate);
+            addEstimate(lines, hints, "IO Abgabe" + ioLabel, ios, TIME_IO_DELIVERY, hourlyRate);
         }
-
         // Bewusst keine Gesamtsumme: Die Kennzahlen beschreiben
         // unterschiedliche Größen und werden nicht addiert.
-
         hints.add("Spanne = mittlere 50 % der bisherigen Projekte (Q1 – Q3).");
-
         estimateTable.getItems().setAll(lines);
         estimateHint.setText(String.join("\n", hints));
     }
@@ -629,18 +504,15 @@ public class KalkulationView extends ScrollPane {
     ) {
         KpiStatistics.Summary actual = summarize(kpi.actual());
         KpiStatistics.Summary target = summarize(kpi.target());
-
         KpiStatistics.Summary basis;
         String basisText;
-
         if (actual.n() >= MIN_N) {
             basis = actual;
             basisText = "Ist, n = " + actual.n();
         } else if (!target.isEmpty()) {
             basis = target;
             basisText = "Soll, n = " + target.n();
-            hints.add(kpi.name() + ": weniger als " + MIN_N
-                    + " Ist-Werte, daher Schätzung über Soll-Werte.");
+            hints.add(kpi.name() + ": weniger als " + MIN_N + " Ist-Werte, daher Schätzung über Soll-Werte.");
         } else if (!actual.isEmpty()) {
             basis = actual;
             basisText = "Ist, n = " + actual.n();
@@ -648,11 +520,9 @@ public class KalkulationView extends ScrollPane {
             hints.add(kpi.name() + ": keine Daten vorhanden.");
             return;
         }
-
         double hours = quantity * basis.median() / 60;
         double low = quantity * basis.q1() / 60;
         double high = quantity * basis.q3() / 60;
-
         lines.add(new EstimateLine(
                 activity,
                 quantity,
@@ -669,28 +539,20 @@ public class KalkulationView extends ScrollPane {
     // Hilfsmethoden
     // ------------------------------------------------------------------
 
-    /**
-     * Beschreibt, auf welchen Schiffen die Zusammenhänge beruhen.
-     * Wird aus den tatsächlich gefilterten Daten erzeugt und bleibt
-     * daher korrekt, wenn später weitere Kategorien importiert werden.
-     */
     private String describeBasis() {
         if (rows.isEmpty()) {
             return "Datenbasis: keine Projekte.";
         }
-
         String categories = String.join(", ", rows.stream()
                 .map(LightingKpiRow::category)
                 .filter(c -> c != null && !c.isBlank())
                 .distinct()
                 .sorted(String.CASE_INSENSITIVE_ORDER)
                 .toList());
-
         String shipTypes = ALL_SHIP_TYPES.equals(shipTypeFilter.getValue())
                 ? "alle Schiffstypen"
                 : "Schiffstyp " + shipTypeFilter.getValue();
-
-        return "Datenbasis: " + categories + ", " + shipTypes + ", "
+        return "Datenbasis: " + (categories.isEmpty() ? "ohne Kategorie" : categories) + ", " + shipTypes + ", "
                 + rows.size() + " Projekte. Die Zusammenhänge gelten nur "
                 + "für diese Schiffe und lassen sich nicht auf andere "
                 + "Schiffstypen übertragen.";
@@ -711,9 +573,7 @@ public class KalkulationView extends ScrollPane {
         if (regression == null) {
             return "zu wenig Daten";
         }
-
         double r = Math.abs(regression.r());
-
         if (r >= 0.7) {
             return "stark";
         }
@@ -737,17 +597,14 @@ public class KalkulationView extends ScrollPane {
     /** Akzeptiert deutsche Eingaben wie "1.200" oder "85,5". */
     private static Double parseInput(TextField field) {
         String text = field.getText() == null ? "" : field.getText().trim();
-
         if (text.isEmpty()) {
             return null;
         }
-
         if (text.contains(",")) {
             text = text.replace(".", "").replace(',', '.');
         } else if (text.matches("\\d{1,3}(\\.\\d{3})+")) {
             text = text.replace(".", "");
         }
-
         try {
             double value = Double.parseDouble(text);
             return value < 0 ? null : value;
@@ -759,12 +616,10 @@ public class KalkulationView extends ScrollPane {
     private static VBox card(String title, Node... children) {
         Label label = new Label(title);
         label.getStyleClass().add("section-title");
-
         VBox box = new VBox(10);
         box.getChildren().add(label);
         box.getChildren().addAll(children);
         box.getStyleClass().add("content-card");
-
         return box;
     }
 
@@ -774,11 +629,7 @@ public class KalkulationView extends ScrollPane {
             Function<T, String> value
     ) {
         TableColumn<T, String> column = new TableColumn<>(title);
-
-        column.setCellValueFactory(cell ->
-                new SimpleStringProperty(value.apply(cell.getValue()))
-        );
-
+        column.setCellValueFactory(cell -> new SimpleStringProperty(value.apply(cell.getValue())));
         table.getColumns().add(column);
     }
 }

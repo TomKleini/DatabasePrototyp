@@ -725,3 +725,90 @@
 }
 
 /* Der Schätzungsbereich liegt in schaetzung.css */
+
+/* Summe Beleuchtung (Projekt bearbeiten → Kennzahlen) */
+.lighting-sum {
+    -fx-font-size: 14px;
+    -fx-font-weight: bold;
+    -fx-text-fill: -c-text;
+    -fx-background-color: -c-surface-2;
+    -fx-background-radius: 10;
+    -fx-padding: 8 14;
+}
+
+/* Bezugsschiffe – Großansicht (eigenes Fenster) */
+.bezugsschiffe-fenster { -fx-padding: 20 24; }
+.bezugsschiffe-fenster-titel {
+    -fx-font-size: 20px;
+    -fx-font-weight: bold;
+    -fx-text-fill: -c-text;
+}
+.bezugsschiffe-split,
+.bezugsschiffe-split > .split-pane-divider {
+    -fx-background-color: transparent;
+    -fx-padding: 0 0 6 0;
+}
+.bezugsschiffe-split > .split-pane-divider {
+    -fx-background-color: -c-border;
+    -fx-padding: 2;
+}
+.bezugsschiffe-table-gross { -fx-font-size: 13px; }
+.bezugsschiffe-chart-gross { -fx-font-size: 12px; }
+.bezugsschiffe-chart-gross .chart-plot-background { -fx-background-color: -c-surface; }
+
+/* ===== Bezugsschiffe Großansicht: Farben ===== */
+.bezugsschiffe-kopf {
+    -fx-background-color: -c-surface;
+    -fx-background-radius: 14;
+    -fx-border-color: transparent transparent transparent -c-primary;
+    -fx-border-width: 0 0 0 4;
+    -fx-border-radius: 14;
+    -fx-padding: 14 18;
+}
+
+.bezugsschiffe-chip {
+    -fx-font-size: 12px;
+    -fx-font-weight: bold;
+    -fx-padding: 4 12;
+    -fx-background-radius: 999;
+}
+.chip-neutral { -fx-background-color: -c-surface-3;   -fx-text-fill: -c-text; }
+.chip-akzent  { -fx-background-color: -c-primary-soft; -fx-text-fill: -c-primary-text; }
+.chip-gut     { -fx-background-color: derive(-c-success, 75%); -fx-text-fill: derive(-c-success, -25%); }
+.chip-mittel  { -fx-background-color: -c-sand-soft;   -fx-text-fill: -c-sand; }
+.chip-hoch    { -fx-background-color: derive(-c-danger, 75%);  -fx-text-fill: derive(-c-danger, -20%); }
+
+.abw-badge {
+    -fx-font-weight: bold;
+    -fx-padding: 2 10;
+    -fx-background-radius: 999;
+}
+.abw-gut    { -fx-background-color: derive(-c-success, 75%); -fx-text-fill: derive(-c-success, -25%); }
+.abw-mittel { -fx-background-color: -c-sand-soft;             -fx-text-fill: -c-sand; }
+.abw-hoch   { -fx-background-color: derive(-c-danger, 75%);  -fx-text-fill: derive(-c-danger, -20%); }
+
+.bezugsschiffe-table-gross .zeile-auffaellig {
+    -fx-background-color: derive(-c-danger, 88%);
+    -fx-border-color: transparent transparent -c-border -c-danger;
+    -fx-border-width: 0 0 1 3;
+}
+.bezugsschiffe-table-gross .table-row-cell:selected {
+    -fx-background-color: -c-primary-soft;
+}
+
+.bezugsschiffe-chart-gross .chart-plot-background {
+    -fx-background-color: linear-gradient(to top, -c-surface, -c-primary-soft);
+}
+.bezugsschiffe-chart-gross .bezugsschiffe-formel {
+    -fx-stroke: -c-sand;
+    -fx-stroke-width: 2.5px;
+}
+.bezugsschiffe-chart-gross .bezugsschiffe-punkt {
+    -fx-background-color: -c-primary, -c-surface;
+    -fx-padding: 5px;
+}
+.bezugsschiffe-chart-gross .bezugsschiffe-punkt-rot {
+    -fx-background-color: -c-danger, -c-surface;
+    -fx-padding: 5px;
+}
+.bezugsschiffe-chart-gross .axis-label { -fx-text-fill: -c-primary-text; -fx-font-weight: bold; }

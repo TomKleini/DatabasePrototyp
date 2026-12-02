@@ -4,7 +4,6 @@ import javafx.beans.property.SimpleStringProperty;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.control.Button;
-import javafx.scene.control.CheckBox;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
@@ -29,30 +28,25 @@ import java.util.function.Function;
  * Kalkulation Kabel: gleicher Aufbau wie die Beleuchtungsseite
  * (Kopf, gemeinsame Filter, Reiter). Rechnet die Kabellänge
  * Angebot (Soll) und Real (Ist) für ein neues Schiff.
+ * Es werden immer ALLE Projekte einbezogen.
  */
 public class KabelKalkulationView extends ScrollPane {
-
     private static final String ALL_CATEGORIES = "Alle Kategorien";
     private static final String ALL_SHIP_TYPES = "Alle Schiffstypen";
-
+    /** Immer alle Projekte einbeziehen. */
+    private static final boolean ONLY_RELEVANT = false;
     private static final NumberFormat NUMBER =
             NumberFormat.getNumberInstance(Locale.GERMANY);
-
     static {
         NUMBER.setMaximumFractionDigits(1);
     }
-
     private final KabelRepository repository = new KabelRepository();
     private List<KabelProjekt> allRows = List.of();
     private List<KabelProjekt> rows = List.of();
-
     private final ComboBox<String> categoryFilter = new ComboBox<>();
     private final ComboBox<String> shipTypeFilter = new ComboBox<>();
-    private final CheckBox onlyRelevant =
-            new CheckBox("Nur auswertungsrelevante Projekte");
     private final Label projectCount = new Label();
     private boolean updatingFilters = false;
-
     private final KabelSchaetzungCard schaetzung = new KabelSchaetzungCard();
     private final TableView<KabelProjekt> dataTable = new TableView<>();
 
@@ -62,18 +56,14 @@ public class KabelKalkulationView extends ScrollPane {
         setHbarPolicy(ScrollBarPolicy.NEVER);
         setVbarPolicy(ScrollBarPolicy.NEVER);
         getStyleClass().add("kalkulation-scroll");
-
         Label pageTitle = new Label("Kalkulation Kabel");
         pageTitle.getStyleClass().add("page-title");
-
         Label description = new Label(
                 "Kabellänge für neue Projekte aus bisherigen Angeboten "
                         + "und real verlegten Kabeln schätzen");
         description.getStyleClass().add("page-description");
         description.setWrapText(true);
-
         VBox heading = new VBox(4, pageTitle, description);
-
         categoryFilter.setPrefWidth(210);
         categoryFilter.setOnAction(event -> {
             if (!updatingFilters) {
@@ -81,39 +71,28 @@ public class KabelKalkulationView extends ScrollPane {
                 applyFilter();
             }
         });
-
         shipTypeFilter.setPrefWidth(210);
         shipTypeFilter.setOnAction(event -> {
             if (!updatingFilters) {
                 applyFilter();
             }
         });
-
-        onlyRelevant.setSelected(true);
-        onlyRelevant.setOnAction(event -> reload());
-
         Button refreshButton = new Button("Aktualisieren");
         refreshButton.getStyleClass().add("calculation-refresh-button");
         refreshButton.setOnAction(event -> reload());
-
         HBox categoryGroup = new HBox(8, new Label("Kategorie:"), categoryFilter);
         categoryGroup.setAlignment(Pos.CENTER_LEFT);
         HBox shipTypeGroup = new HBox(8, new Label("Schiffstyp:"), shipTypeFilter);
         shipTypeGroup.setAlignment(Pos.CENTER_LEFT);
-
-        FlowPane filters = new FlowPane(16, 10, categoryGroup, shipTypeGroup,
-                onlyRelevant, refreshButton);
+        FlowPane filters = new FlowPane(16, 10, categoryGroup, shipTypeGroup, refreshButton);
         filters.setAlignment(Pos.CENTER_LEFT);
-
         projectCount.setWrapText(true);
         projectCount.getStyleClass().add("hint");
-        Label filterHint = new Label("Die Filter gelten für alle Reiter.");
+        Label filterHint = new Label("Die Filter gelten für alle Reiter. Es werden alle Projekte einbezogen.");
         filterHint.setWrapText(true);
         filterHint.getStyleClass().add("hint");
-
         VBox filterCard = new VBox(8, filters, projectCount, filterHint);
         filterCard.getStyleClass().add("calculation-filter-card");
-
         TabPane tabs = new TabPane();
         tabs.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);
         tabs.getStyleClass().add("calculation-tabs");
@@ -128,21 +107,18 @@ public class KabelKalkulationView extends ScrollPane {
                         "Die geladenen Projekte mit Kabellänge Angebot und/oder Real prüfen.",
                         buildDataCard())
         );
-
         VBox content = new VBox(16, heading, filterCard, tabs);
         content.getStyleClass().addAll("content", "calculation-content");
         content.setMinHeight(0);
         content.setMinWidth(0);
         VBox.setVgrow(tabs, Priority.ALWAYS);
-
         setContent(content);
         reload();
     }
 
     /** Daten neu aus der Datenbank laden. */
     public void reload() {
-        allRows = repository.lade(null, null, onlyRelevant.isSelected());
-
+        allRows = repository.lade(null, null, ONLY_RELEVANT);
         String previous = categoryFilter.getValue();
         List<String> categories = allRows.stream()
                 .map(KabelProjekt::kategorie)
@@ -150,13 +126,11 @@ public class KabelKalkulationView extends ScrollPane {
                 .distinct()
                 .sorted(String.CASE_INSENSITIVE_ORDER)
                 .toList();
-
         updatingFilters = true;
         categoryFilter.getItems().setAll(ALL_CATEGORIES);
         categoryFilter.getItems().addAll(categories);
         categoryFilter.setValue(categories.contains(previous) ? previous : ALL_CATEGORIES);
         updatingFilters = false;
-
         updateShipTypeOptions();
         applyFilter();
     }
@@ -170,7 +144,6 @@ public class KabelKalkulationView extends ScrollPane {
                 .distinct()
                 .sorted(String.CASE_INSENSITIVE_ORDER)
                 .toList();
-
         updatingFilters = true;
         shipTypeFilter.getItems().setAll(ALL_SHIP_TYPES);
         shipTypeFilter.getItems().addAll(shipTypes);
@@ -193,19 +166,16 @@ public class KabelKalkulationView extends ScrollPane {
                 .filter(this::matchesCategory)
                 .filter(this::matchesShipType)
                 .toList();
-
         projectCount.setText(rows.size() + " Projekte mit Kabeldaten");
         dataTable.getItems().setAll(rows);
-
         schaetzung.setFilter(
                 ALL_CATEGORIES.equals(categoryFilter.getValue()) ? null : categoryFilter.getValue(),
                 ALL_SHIP_TYPES.equals(shipTypeFilter.getValue()) ? null : shipTypeFilter.getValue(),
-                onlyRelevant.isSelected()
+                ONLY_RELEVANT
         );
     }
 
     // ------------------------------------------------------------------
-
     private VBox buildDataCard() {
         addColumn(dataTable, "Schiffsname", KabelProjekt::schiff);
         addColumn(dataTable, "Werft", KabelProjekt::werft);
@@ -219,11 +189,9 @@ public class KabelKalkulationView extends ScrollPane {
         addColumn(dataTable, "Real (km)", p -> format(p.kabelReal()));
         addColumn(dataTable, "Real ggü. Angebot", KabelKalkulationView::abweichung);
         addColumn(dataTable, "Bezugsjahr", p -> p.hatJahr() ? p.bezugsjahr() + " (" + p.jahrQuelle() + ")" : "⚠ ohne Jahr");
-
         dataTable.setPrefHeight(350);
         TableAutoSize.install(dataTable);
         dataTable.setPlaceholder(new Label("Keine Projekte mit Kabeldaten gefunden."));
-
         return card("Datengrundlage", dataTable);
     }
 
@@ -241,17 +209,14 @@ public class KabelKalkulationView extends ScrollPane {
         Label intro = new Label(description);
         intro.setWrapText(true);
         intro.getStyleClass().add("calculation-tab-intro");
-
         VBox body = new VBox(16, intro);
         body.getChildren().addAll(cards);
         body.getStyleClass().add("calculation-tab-body");
         body.setMinWidth(0);
-
         ScrollPane scroll = new ScrollPane(body);
         scroll.setFitToWidth(true);
         scroll.setHbarPolicy(ScrollBarPolicy.NEVER);
         scroll.getStyleClass().add("calculation-tab-scroll");
-
         Tab tab = new Tab(title, scroll);
         tab.setClosable(false);
         return tab;
@@ -260,7 +225,6 @@ public class KabelKalkulationView extends ScrollPane {
     private static VBox card(String title, Node... children) {
         Label label = new Label(title);
         label.getStyleClass().add("section-title");
-
         VBox box = new VBox(10);
         box.getChildren().add(label);
         box.getChildren().addAll(children);

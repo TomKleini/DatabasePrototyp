@@ -40,8 +40,6 @@ public class ProjectEditView extends BorderPane {
     private final ComboBox<LookupItem> shipyard = new ComboBox<>();
     private final ComboBox<LookupItem> category = new ComboBox<>();
     private final ComboBox<LookupItem> shipType = new ComboBox<>();
-    private final CheckBox relevant = new CheckBox("Für Auswertungen berücksichtigen");
-    private final CheckBox ringCable = new CheckBox("Ringkabel enthalten");
     private final TextField editor = new TextField();
     private final TextField link = new TextField();
     private final TextArea evaluation = new TextArea();
@@ -100,9 +98,12 @@ public class ProjectEditView extends BorderPane {
     private void createGeneralTab() {
         Tab tab = tab("Stammdaten");
         GridPane grid = grid();
-        name.setText(original.shipName()); name.setId("edit-name");
-        status.setText(original.status()); status.setPromptText("z. B. Angebot oder Auftrag");
+        name.setText(original.shipName());
+        name.setId("edit-name");
+        status.setText(original.status());
+        status.setPromptText("z. B. Angebot oder Auftrag (optional)");
         status.setId("edit-status");
+
         shipyard.getItems().setAll(repository.findShipyards());
         shipyard.setPromptText("Keine Werft angegeben");
         select(shipyard, original.shipyardId());
@@ -110,22 +111,32 @@ public class ProjectEditView extends BorderPane {
         clearShipyard.setOnAction(e -> shipyard.getSelectionModel().clearSelection());
         HBox yardRow = new HBox(8, shipyard, clearShipyard);
         HBox.setHgrow(shipyard, Priority.ALWAYS);
+
         category.getItems().setAll(repository.findCategories());
+        category.setPromptText("Keine Kategorie angegeben");
         category.valueProperty().addListener((o, old, selected) -> {
             shipType.getItems().setAll(selected == null ? List.of()
                     : repository.findShipTypes(selected.id()));
             shipType.getSelectionModel().clearSelection();
         });
         select(category, original.categoryId());
+        shipType.setPromptText("Kein Schiffstyp angegeben");
         select(shipType, original.shipTypeId());
-        relevant.setSelected(original.relevant());
+        Button clearCategory = new Button("Leeren");
+        clearCategory.setOnAction(e -> category.getSelectionModel().clearSelection());
+        HBox categoryRow = new HBox(8, category, clearCategory);
+        HBox.setHgrow(category, Priority.ALWAYS);
+
         add(grid, tab, 0, "Schiffsname *", name);
-        add(grid, tab, 1, "Status *", status);
-        add(grid, tab, 2, "Werft", yardRow); track(shipyard, tab);
-        add(grid, tab, 3, "Kategorie *", category);
-        add(grid, tab, 4, "Schiffstyp *", shipType);
-        add(grid, tab, 5, "Auswertung", relevant);
-        tab.setContent(scroll(new VBox(16, hint("* Pflichtfeld. Kategorie und Schiffstyp werden aus den Stammdaten gewählt."), grid)));
+        add(grid, tab, 1, "Status", status);
+        add(grid, tab, 2, "Werft", yardRow);
+        track(shipyard, tab);
+        add(grid, tab, 3, "Kategorie", categoryRow);
+        track(category, tab);
+        add(grid, tab, 4, "Schiffstyp", shipType);
+        tab.setContent(scroll(new VBox(16,
+                hint("* Pflichtfeld. Kategorie und Schiffstyp werden aus den Stammdaten gewählt und sind optional."),
+                grid)));
     }
 
     private void createTechnicalTab() {
@@ -138,8 +149,6 @@ public class ProjectEditView extends BorderPane {
         number(grid, tab, 4, "cableCalculated", "Kabel berechnet [km]", original.cableCalculatedKm());
         number(grid, tab, 5, "cableOffer", "Kabel Angebot [km]", original.cableOfferKm());
         number(grid, tab, 6, "cableActual", "Kabel Ist [km]", original.cableActualKm());
-        ringCable.setSelected(original.ringCableIncluded());
-        add(grid, tab, 7, "Kabelumfang", ringCable);
         tab.setContent(scroll(new VBox(16, hint("Fläche bitte nach eurer vereinbarten Flächendefinition eintragen. "
                 + "Sie wird hier nicht automatisch aus Länge × Breite berechnet."), grid)));
     }
@@ -169,7 +178,7 @@ public class ProjectEditView extends BorderPane {
             }
         }
         lightingSum.setWrapText(true);
-        lightingSum.getStyleClass().add("hint");
+        lightingSum.getStyleClass().add("lighting-sum");
         updateLightingSum();
 
         // ---------- übrige Kennzahlen ----------
@@ -256,7 +265,8 @@ public class ProjectEditView extends BorderPane {
 
     private void createDepartmentsTab() {
         Tab tab = tab("Fachbereiche");
-        GridPane grid = grid(); int row = 0;
+        GridPane grid = grid();
+        int row = 0;
         for (ProjectEditData.Department d : original.departments()) {
             TextField value = new TextField(d.value());
             value.setId("edit-department-" + d.id());
@@ -268,11 +278,16 @@ public class ProjectEditView extends BorderPane {
     }
 
     private void createNotesTab() {
-        Tab tab = tab("Notizen"); GridPane grid = grid();
-        editor.setText(original.editor()); link.setText(original.link());
-        evaluation.setText(original.evaluation()); comments.setText(original.comments());
-        evaluation.setPrefRowCount(3); comments.setPrefRowCount(5);
-        evaluation.setWrapText(true); comments.setWrapText(true);
+        Tab tab = tab("Notizen");
+        GridPane grid = grid();
+        editor.setText(original.editor());
+        link.setText(original.link());
+        evaluation.setText(original.evaluation());
+        comments.setText(original.comments());
+        evaluation.setPrefRowCount(3);
+        comments.setPrefRowCount(5);
+        evaluation.setWrapText(true);
+        comments.setWrapText(true);
         add(grid, tab, 0, "Bearbeiter", editor);
         add(grid, tab, 1, "Bewertung", evaluation);
         add(grid, tab, 2, "Link / Ablageort", link);
@@ -285,9 +300,6 @@ public class ProjectEditView extends BorderPane {
         errorLabel.setText("");
         try {
             if (name.getText().isBlank()) invalid(name, "Bitte einen Schiffsnamen eingeben.");
-            if (status.getText().isBlank()) invalid(status, "Bitte einen Status eingeben.");
-            if (category.getValue() == null) invalid(category, "Bitte eine Kategorie wählen.");
-            if (shipType.getValue() == null) invalid(shipType, "Bitte einen Schiffstyp wählen.");
             List<ProjectEditData.Metric> metrics = new ArrayList<>();
             for (ProjectEditData.Metric m : original.metrics()) {
                 TextField[] fields = metricFields.get(m.id());
@@ -299,9 +311,13 @@ public class ProjectEditView extends BorderPane {
                             departmentFields.get(d.id()).getText())).toList();
             ProjectEditData data = new ProjectEditData(original.id(),
                     shipyard.getValue() == null ? null : shipyard.getValue().id(),
-                    category.getValue().id(), shipType.getValue().id(), name.getText(), status.getText(),
-                    relevant.isSelected(), number("length"), number("width"), number("gt"), number("area"),
-                    number("cableCalculated"), number("cableOffer"), number("cableActual"), ringCable.isSelected(),
+                    category.getValue() == null ? null : category.getValue().id(),
+                    shipType.getValue() == null ? null : shipType.getValue().id(),
+                    name.getText(), status.getText(),
+                    original.relevant(),                       // wird nicht mehr bearbeitet
+                    number("length"), number("width"), number("gt"), number("area"),
+                    number("cableCalculated"), number("cableOffer"), number("cableActual"),
+                    original.ringCableIncluded(),              // wird nicht mehr bearbeitet
                     date("offer"), date("order"), date("start"), date("endPlanned"), date("endActual"),
                     editor.getText(), evaluation.getText(), link.getText(), comments.getText(), metrics, departments);
             saving = true;
@@ -310,9 +326,9 @@ public class ProjectEditView extends BorderPane {
         } catch (RuntimeException e) {
             errorLabel.setText(e.getMessage() == null ? "Änderungen konnten nicht gespeichert werden." : e.getMessage());
             return;
-        } finally { saving = false; }
-        // Die Datenbank ist bereits gespeichert. Fehler beim anschließenden
-        // Anzeigen dürfen nicht als fehlgeschlagenes Speichern gemeldet werden.
+        } finally {
+            saving = false;
+        }
         onSaved.accept(original.id());
     }
 
@@ -347,7 +363,8 @@ public class ProjectEditView extends BorderPane {
         if (text == null || text.isBlank()) return null;
         try { return parseDate(text).toString(); }
         catch (DateTimeParseException e) {
-            invalid(picker, "Bitte ein gültiges Datum als TT.MM.JJJJ eingeben."); return null;
+            invalid(picker, "Bitte ein gültiges Datum als TT.MM.JJJJ eingeben.");
+            return null;
         }
     }
 
@@ -357,7 +374,8 @@ public class ProjectEditView extends BorderPane {
     }
 
     private void date(GridPane grid, Tab tab, int row, String key, String label, String value) {
-        DatePicker picker = new DatePicker(); picker.setId("edit-date-" + key);
+        DatePicker picker = new DatePicker();
+        picker.setId("edit-date-" + key);
         picker.setPromptText("TT.MM.JJJJ");
         picker.setConverter(new StringConverter<>() {
             @Override public String toString(LocalDate d) {
@@ -373,13 +391,16 @@ public class ProjectEditView extends BorderPane {
             try { picker.setValue(parseDate(value)); }
             catch (DateTimeParseException e) { picker.getEditor().setText(value); }
         }
-        dates.put(key, picker); add(grid, tab, row, label, picker);
+        dates.put(key, picker);
+        add(grid, tab, row, label, picker);
     }
 
     private void number(GridPane grid, Tab tab, int row, String key, String label, Double value) {
         TextField field = new TextField(format(value));
-        field.setPromptText(label); field.setId("edit-" + key);
-        numbers.put(key, field); add(grid, tab, row, label, field);
+        field.setPromptText(label);
+        field.setId("edit-" + key);
+        numbers.put(key, field);
+        add(grid, tab, row, label, field);
     }
 
     private static String format(Double value) {
@@ -390,18 +411,24 @@ public class ProjectEditView extends BorderPane {
     private GridPane grid() { GridPane g = new GridPane(); g.setHgap(20); g.setVgap(14); return g; }
 
     private ScrollPane scroll(Node content) {
-        VBox box = new VBox(content); box.setPadding(new Insets(22));
+        VBox box = new VBox(content);
+        box.setPadding(new Insets(22));
         box.getStyleClass().add("project-edit-body");
-        ScrollPane scroll = new ScrollPane(box); scroll.setFitToWidth(true);
-        scroll.getStyleClass().add("project-edit-scroll"); return scroll;
+        ScrollPane scroll = new ScrollPane(box);
+        scroll.setFitToWidth(true);
+        scroll.getStyleClass().add("project-edit-scroll");
+        return scroll;
     }
 
     private Label hint(String text) { Label l = new Label(text); l.setWrapText(true); l.setMaxWidth(800); return l; }
     private Label heading(String text) { Label l = new Label(text); l.getStyleClass().add("detail-card-title"); return l; }
 
     private void add(GridPane grid, Tab tab, int row, String label, Node field) {
-        Label title = new Label(label); title.setWrapText(true); title.setMaxWidth(240);
-        grid.addRow(row, title, field); GridPane.setHgrow(field, Priority.ALWAYS);
+        Label title = new Label(label);
+        title.setWrapText(true);
+        title.setMaxWidth(240);
+        grid.addRow(row, title, field);
+        GridPane.setHgrow(field, Priority.ALWAYS);
         if (field instanceof Control control) control.setMaxWidth(Double.MAX_VALUE);
         track(field, tab);
     }
@@ -411,7 +438,8 @@ public class ProjectEditView extends BorderPane {
     }
 
     private void invalid(Node field, String message) {
-        tabs.getSelectionModel().select(fieldTabs.get(field)); field.requestFocus();
+        tabs.getSelectionModel().select(fieldTabs.get(field));
+        field.requestFocus();
         throw new IllegalArgumentException(message);
     }
 

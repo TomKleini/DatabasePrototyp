@@ -7,6 +7,56 @@ public class Database {
     private static final String URL =
             "jdbc:sqlite:database.db";
 
+    /** Spalten der Tabelle projects (für die Umstellung bestehender Datenbanken). */
+    private static final String PROJECT_COLUMNS = """
+            id, shipyard_id, ship_type_id, ship_name, project_status,
+            length_m, width_m, volume_gt, area_sqm,
+            cable_calculated_km, cable_offer_km, cable_actual_km,
+            ring_cable_included, offer_date, order_date, construction_start,
+            construction_end_planned, construction_end_actual,
+            editor, evaluation, link, comments, evaluation_relevance,
+            created_at, updated_at
+            """;
+
+    /**
+     * Tabelle projects. ship_type_id und project_status sind optional,
+     * damit Projekte auch ohne Kategorie/Schiffstyp/Status angelegt werden können.
+     * %s = Tabellenname.
+     */
+    private static final String CREATE_PROJECTS = """
+            CREATE TABLE IF NOT EXISTS %s (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                shipyard_id INTEGER,
+                ship_type_id INTEGER,
+                ship_name TEXT NOT NULL,
+                project_status TEXT,
+                length_m REAL,
+                width_m REAL,
+                volume_gt REAL,
+                area_sqm REAL,
+                cable_calculated_km REAL,
+                cable_offer_km REAL,
+                cable_actual_km REAL,
+                ring_cable_included INTEGER NOT NULL DEFAULT 0,
+                offer_date DATE,
+                order_date DATE,
+                construction_start DATE,
+                construction_end_planned DATE,
+                construction_end_actual DATE,
+                editor TEXT,
+                evaluation TEXT,
+                link TEXT,
+                comments TEXT,
+                evaluation_relevance INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (shipyard_id)
+                    REFERENCES shipyards(id),
+                FOREIGN KEY (ship_type_id)
+                    REFERENCES ship_types(id)
+            );
+            """;
+
     public static Connection connect() throws SQLException {
         Connection connection = DriverManager.getConnection(URL);
 
@@ -34,40 +84,6 @@ public class Database {
                     FOREIGN KEY (category_id)
                         REFERENCES ship_categories(id),
                     UNIQUE (category_id, name)
-                );
-                """;
-
-        String createProjects = """
-                CREATE TABLE IF NOT EXISTS projects (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    shipyard_id INTEGER,
-                    ship_type_id INTEGER NOT NULL,
-                    ship_name TEXT NOT NULL,
-                    project_status TEXT NOT NULL,
-                    length_m REAL,
-                    width_m REAL,
-                    volume_gt REAL,
-                    area_sqm REAL,
-                    cable_calculated_km REAL,
-                    cable_offer_km REAL,
-                    cable_actual_km REAL,
-                    ring_cable_included INTEGER NOT NULL DEFAULT 0,
-                    offer_date DATE,
-                    order_date DATE,
-                    construction_start DATE,
-                    construction_end_planned DATE,
-                    construction_end_actual DATE,
-                    editor TEXT,
-                    evaluation TEXT,
-                    link TEXT,
-                    comments TEXT,
-                    evaluation_relevance INTEGER NOT NULL DEFAULT 1,
-                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    FOREIGN KEY (shipyard_id)
-                        REFERENCES shipyards(id),
-                    FOREIGN KEY (ship_type_id)
-                        REFERENCES ship_types(id)
                 );
                 """;
 
@@ -133,29 +149,13 @@ public class Database {
             statement.execute(createShipyards);
             statement.execute(createShipCategories);
             statement.execute(createShipTypes);
-            statement.execute(createProjects);
+            statement.execute(CREATE_PROJECTS.formatted("projects"));
             statement.execute(createDepartments);
             statement.execute(createProjectDepartments);
             statement.execute(createMetricTypes);
             statement.execute(createProjectMetrics);
 
             System.out.println("Alle Datenbanktabellen wurden erstellt.");
-
-            java.io.File databaseFile =
-                    new java.io.File("database.db");
-
-            System.out.println(
-                    "Datenbankpfad: " + databaseFile.getAbsolutePath()
-            );
-
-            System.out.println(
-                    "Datenbank existiert jetzt: " + databaseFile.exists()
-            );
-
-            System.out.println(
-                    "Dateigröße: " + databaseFile.length() + " Bytes"
-            );
-
         } catch (SQLException exception) {
             System.err.println(
                     "Fehler beim Erstellen der Tabellen: "
@@ -163,10 +163,63 @@ public class Database {
             );
         }
 
+        migrateProjectsOptionalFields();
+
         System.out.println(
                 "Verwendete Datenbank: "
                         + new java.io.File("database.db").getAbsolutePath()
         );
+    }
+
+    /**
+     * Bestehende Datenbanken: ship_type_id und project_status waren NOT NULL.
+     * SQLite kann das nicht per ALTER ändern, daher wird die Tabelle einmalig
+     * neu aufgebaut (offizielles SQLite-Vorgehen). Alle Daten und IDs bleiben erhalten.
+     * Läuft nur, wenn die Umstellung noch nötig ist.
+     */
+    private static void migrateProjectsOptionalFields() {
+        try (Connection connection = DriverManager.getConnection(URL)) {
+            boolean needed = false;
+            try (Statement s = connection.createStatement();
+                 ResultSet r = s.executeQuery("PRAGMA table_info(projects)")) {
+                while (r.next()) {
+                    String name = r.getString("name");
+                    if (("ship_type_id".equals(name) || "project_status".equals(name))
+                            && r.getInt("notnull") == 1) {
+                        needed = true;
+                    }
+                }
+            }
+            if (!needed) {
+                return;
+            }
+
+            try (Statement s = connection.createStatement()) {
+                s.execute("PRAGMA foreign_keys = OFF");      // muss VOR der Transaktion stehen
+                connection.setAutoCommit(false);
+                try {
+                    s.execute("DROP TABLE IF EXISTS projects_new");
+                    s.execute(CREATE_PROJECTS.formatted("projects_new"));
+                    s.execute("INSERT INTO projects_new (" + PROJECT_COLUMNS + ") "
+                            + "SELECT " + PROJECT_COLUMNS + " FROM projects");
+                    s.execute("DROP TABLE projects");
+                    s.execute("ALTER TABLE projects_new RENAME TO projects");
+                    connection.commit();
+                    System.out.println("Datenbank umgestellt: Kategorie/Schiffstyp/Status sind jetzt optional.");
+                } catch (SQLException e) {
+                    connection.rollback();
+                    throw e;
+                } finally {
+                    connection.setAutoCommit(true);
+                    s.execute("PRAGMA foreign_keys = ON");
+                }
+            }
+        } catch (SQLException exception) {
+            System.err.println(
+                    "Umstellung der Projekttabelle fehlgeschlagen (Daten unverändert): "
+                            + exception.getMessage()
+            );
+        }
     }
 
     public static void insertMasterData() {
@@ -226,7 +279,6 @@ public class Database {
                         "IO Abgabe", "Minuten"},
                 {"FIRE_DETECTORS",
                         "Feuermelder", "Stück"},
-                // NEU: Aufteilung der Brennstellen (Soll und Ist je Projekt)
                 {"LIGHTING_INDOOR",
                         "Brennstellen Innenbeleuchtung", "Stück"},
                 {"LIGHTING_OUTDOOR",
@@ -311,9 +363,7 @@ public class Database {
             try (PreparedStatement statement =
                          connection.prepareStatement(shipTypeSql)) {
                 for (String[] shipType : shipTypes) {
-                    // Untertyp für den ersten Platzhalter
                     statement.setString(1, shipType[1]);
-                    // Kategorie für den zweiten Platzhalter
                     statement.setString(2, shipType[0]);
                     statement.addBatch();
                 }

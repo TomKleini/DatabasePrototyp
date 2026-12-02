@@ -5,12 +5,13 @@ import java.util.List;
 /** Vollständiger Bearbeitungsstand eines vorhandenen Projekts.
  * Datumswerte werden wie bisher als ISO-Text gespeichert.
  * created_at und updated_at sind keine editierbaren Benutzereingaben.
+ * categoryId, shipTypeId und status sind optional (null = unbekannt).
  */
 public record ProjectEditData(
         int id,
         Integer shipyardId,
-        int categoryId,
-        int shipTypeId,
+        Integer categoryId,
+        Integer shipTypeId,
         String shipName,
         String status,
         boolean relevant,
